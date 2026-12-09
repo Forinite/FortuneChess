@@ -1,11 +1,36 @@
 // LAN multiplayer server: authoritative chess rooms over WebSocket.
 // Run via `npm run dev` / `npm start` (scripts/run.js starts it next to Next.js).
+import http from "node:http";
 import os from "node:os";
 import { Chess } from "chess.js";
 import { WebSocketServer } from "ws";
 
-const PORT = Number(process.env.WS_PORT) || 3738;
-const wss = new WebSocketServer({ port: PORT, host: "0.0.0.0", maxPayload: 16384 });
+// Hosting platforms (Render, Railway, Fly...) hand the port over as PORT. Locally WS_PORT / 3738 is used.
+const PORT = Number(process.env.PORT || process.env.WS_PORT) || 3738;
+// Online: ALLOWED_ORIGINS="https://my-chess.vercel.app,https://*.vercel.app" - only pages from these sites may connect.
+// Not set = anybody (fine on a LAN, set it when the server is public).
+const ALLOWED = (process.env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+const originOk = (origin) => {
+  if (!ALLOWED.length) return true;
+  const o = String(origin || "").toLowerCase();
+  return ALLOWED.some((a) => (a.includes("*") ? new RegExp("^" + a.split("*").map((x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*") + "$").test(o) : a === o));
+};
+const MAX_PER_IP = Number(process.env.MAX_CONN_PER_IP) || 20;
+const MAX_ROOMS = Number(process.env.MAX_ROOMS) || 1000;
+const ipOf = (req) => String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
+const perIp = new Map();
+
+// Plain HTTP answers health checks ("is it up?") and wakes a sleeping free-tier host; everything else is the WebSocket.
+const server = http.createServer((req, res) => {
+  res.writeHead(200, { "content-type": "text/plain", "cache-control": "no-store" });
+  res.end("chess game server: ok\n");
+});
+const wss = new WebSocketServer({
+  server,
+  maxPayload: 16384,
+  verifyClient: ({ origin, req }) => originOk(origin) && (perIp.get(ipOf(req)) || 0) < MAX_PER_IP,
+});
+server.listen(PORT, "0.0.0.0");
 
 const rooms = new Map(); // code -> room
 const players = new Map(); // token -> { token, name, ws, roomCode }
@@ -215,6 +240,7 @@ function hello(ws, m) {
 
 function create(p, m) {
   if (roomOf(p)) return err(p, "You are already in a game");
+  if (rooms.size >= MAX_ROOMS) return err(p, "The server is full right now, try again in a few minutes");
   const variant = m.variant === "premove" ? "premove" : "normal";
   const tc = variant === "premove" ? { min: 0, inc: 0 } : cleanTc(m.tc);
   const color = m.color === "w" || m.color === "b" ? m.color : Math.random() < 0.5 ? "w" : "b";
@@ -466,11 +492,21 @@ function handle(ws, m) {
   }
 }
 
-wss.on("connection", (ws) => {
+wss.on("connection", (ws, req) => {
+  const ip = ipOf(req);
+  perIp.set(ip, (perIp.get(ip) || 0) + 1);
+  ws.on("close", () => { const n = (perIp.get(ip) || 1) - 1; if (n > 0) perIp.set(ip, n); else perIp.delete(ip); });
   ws.isAlive = true;
   ws.player = null;
+  ws.budget = 40;                                   // message allowance: refills 20 per second, a burst of 40
+  ws.refilled = Date.now();
   ws.on("pong", () => (ws.isAlive = true));
   ws.on("message", (data) => {
+    const t = Date.now();
+    ws.budget = Math.min(40, ws.budget + ((t - ws.refilled) / 1000) * 20);
+    ws.refilled = t;
+    if (ws.budget < 1) return;                      // flooding: ignore
+    ws.budget -= 1;
     let m;
     try { m = JSON.parse(data.toString()); } catch { return; }
     if (!m || typeof m.t !== "string") return;
@@ -513,4 +549,4 @@ setInterval(() => {
   broadcastLobby();
 }, 15_000);
 
-console.log(`[multiplayer] WebSocket server listening on port ${PORT}`);
+console.log(`[multiplayer] game server listening on port ${PORT}${ALLOWED.length ? ` (origins: ${ALLOWED.join(", ")})` : " (any origin)"}`);

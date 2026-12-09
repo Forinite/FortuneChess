@@ -1,0 +1,12 @@
+# Render.com blueprint for the game server (the part Vercel cannot run). Create it with: New -> Blueprint.
+services:
+  - type: web
+    name: chess-game-server
+    runtime: node
+    plan: free
+    buildCommand: npm install --omit=dev --ignore-scripts
+    startCommand: node server/multiplayer.mjs
+    healthCheckPath: /
+    envVars:
+      - key: ALLOWED_ORIGINS
+        value: https://YOUR-SITE.vercel.app   # change to your Vercel address (comma-separate several)

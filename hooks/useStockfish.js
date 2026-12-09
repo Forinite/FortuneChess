@@ -20,8 +20,10 @@ export function parseInfo(line) {
  * One Stockfish Web Worker. Searches run one at a time: requesting a new one
  * while another is running sends `stop` and starts the new one on `bestmove`.
  * job = { fen, skill, elo, depth, movetime, clock: {w,b,inc}, onInfo, onDone }
+ *
+ * `enabled = false` -> no worker is created at all (saves ~1.5 MB of WASM and a thread when not needed).
  */
-export function useStockfish(threads = 1) {
+export function useStockfish(threads = 1, enabled = true) {
   const worker = useRef(null);
   const current = useRef(null);
   const queued = useRef(null);
@@ -50,6 +52,7 @@ export function useStockfish(threads = 1) {
   };
 
   useEffect(() => {
+    if (!enabled) return;
     const w = new Worker(WORKER_PATH);
     worker.current = w;
     w.onmessage = (e) => {
@@ -82,7 +85,7 @@ export function useStockfish(threads = 1) {
       setReady(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [enabled]);
 
   const request = useCallback((job) => {
     if (current.current) {

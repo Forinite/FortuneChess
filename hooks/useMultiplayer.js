@@ -3,8 +3,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getIdentity, saveName } from "../lib/mpIdentity";
 
 const WS_PORT = process.env.NEXT_PUBLIC_WS_PORT || 3738;
+// Online: set NEXT_PUBLIC_WS_URL (e.g. wss://my-chess-server.onrender.com) when building. Without it the game server is
+// assumed to run next to the page, on the same machine (LAN play, `npm start`).
+const WS_URL = (process.env.NEXT_PUBLIC_WS_URL || "").trim();
+const serverUrl = () => WS_URL || `${location.protocol === "https:" ? "wss" : "ws"}://${location.hostname}:${WS_PORT}`;
 
-/** Connection to the LAN game server: lobby list, current room snapshot, actions. */
+/** Connection to the game server (LAN or online): lobby list, current room snapshot, actions. */
 export function useMultiplayer(variant = "normal") {
   const [status, setStatus] = useState("connecting"); // connecting | open | closed
   const [everOpened, setEverOpened] = useState(false);
@@ -27,8 +31,7 @@ export function useMultiplayer(variant = "normal") {
     let tries = 0;
 
     const connect = () => {
-      const proto = location.protocol === "https:" ? "wss" : "ws";
-      const sock = new WebSocket(`${proto}://${location.hostname}:${WS_PORT}`);
+      const sock = new WebSocket(serverUrl());
       ws.current = sock;
       setStatus("connecting");
       sock.onopen = () => {

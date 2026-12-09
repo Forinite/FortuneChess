@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import Icon from "./Icon";
 
 /** Room code + invite link. `pageId` = the /play/<id> route of the variant. */
 export default function InviteBox({ room, addrs = [], pageId }) {
@@ -16,12 +17,16 @@ export default function InviteBox({ room, addrs = [], pageId }) {
     } catch {}
   };
   return (
-    <div className="invite">
-      <div className="small">Share this code (or link) with the other player:</div>
-      <div className="bigcode">{room.code}</div>
-      <div className="row">
-        <input className="text" readOnly value={link} onFocus={(e) => e.target.select()} />
-        <button className="alt" onClick={copy}>{copied ? "Copied" : "Copy"}</button>
+    <div className="card invite">
+      <div className="card-title">Invite someone</div>
+      <div className="codeboxes" aria-label={`Room code ${room.code}`}>
+        {[...room.code].map((c, i) => <span key={i}>{c}</span>)}
+      </div>
+      <div className="row nowrap">
+        <input className="input" readOnly value={link} onFocus={(e) => e.target.select()} aria-label="Invite link" />
+        <button type="button" className="btn secondary" onClick={copy}>
+          <Icon name={copied ? "check" : "copy"} /> {copied ? "Copied" : "Copy"}
+        </button>
       </div>
     </div>
   );

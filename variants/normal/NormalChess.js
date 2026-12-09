@@ -1,15 +1,18 @@
 "use client";
 import { Chess } from "chess.js";
-import Link from "next/link";
-import { useEffect, useState } from "react";
-import { Chessboard } from "react-chessboard";
-import ClockFace from "../../components/ClockFace";
-import PromotionPicker from "../../components/PromotionPicker";
+import { useEffect, useMemo, useState } from "react";
+import Board from "../../components/Board";
+import Icon from "../../components/Icon";
+import MoveList from "../../components/MoveList";
+import PageHead from "../../components/PageHead";
+import PlayerBar from "../../components/PlayerBar";
 import TimeControlFields from "../../components/TimeControlFields";
-import { useBoardInput, useShowHints } from "../../hooks/useBoardInput";
 import { useChessClock } from "../../hooks/useChessClock";
+import { usePref } from "../../hooks/usePref";
 import { useStockfish } from "../../hooks/useStockfish";
-import { THEMES } from "../../lib/themes";
+import { fenToPos, kingSquare } from "../../lib/position";
+import { pvToSan } from "../../lib/pv";
+import { DEFAULT_THEME, THEMES, themeVars } from "../../lib/themes";
 import { hasMatingMaterial, resolveTc } from "../../lib/timeControl";
 
 const clone = (g) => {
@@ -23,9 +26,11 @@ export default function NormalChess() {
   const [game, setGame] = useState(() => new Chess());
   const [s, setS] = useState({
     mode: "pve", color: "w", search: "skill",
-    skill: 10, elo: 1600, depth: 12, time: 1000, theme: "Brown Wood",
+    skill: 10, elo: 1600, depth: 12, time: 1000,
     tcId: "none", cMin: "10", cInc: "0",
   });
+  const [theme, setTheme] = usePref("boardTheme", DEFAULT_THEME);
+  const [showHints, setShowHints] = usePref("moveHints", true);
   const [flip, setFlip] = useState(false);
   const [hint, setHint] = useState(false);
   const [info, setInfo] = useState(null);
@@ -42,11 +47,12 @@ export default function NormalChess() {
   const over = game.isGameOver() || !!flagged;
 
   const cores = typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 2 : 2;
-  const player = useStockfish(Math.min(4, cores));
-  const analyst = useStockfish(1);
+  const player = useStockfish(Math.min(4, cores), s.mode === "pve"); // only loaded when playing the engine
+  const analyst = useStockfish(1, true);
 
   const set = (k, v) => setS((p) => ({ ...p, [k]: v }));
   const fen = game.fen();
+  const pos = useMemo(() => fenToPos(fen), [fen]);
   const engineTurn = s.mode === "pve" && game.turn() !== s.color;
 
   // Picking a time control before the first move applies immediately
@@ -114,19 +120,6 @@ export default function NormalChess() {
     }
   };
 
-  // Click a piece, then a square (or drag); optionally show where the piece can go
-  const [showHints, toggleHints] = useShowHints();
-  const input = useBoardInput({
-    resetKey: `${fen}|${over}|${engineTurn}`,
-    color: game.turn(),
-    showHints,
-    canSelect: (sq) => !over && !engineTurn && game.get(sq)?.color === game.turn(),
-    getTargets: (sq) => [...new Set(game.moves({ square: sq, verbose: true }).map((m) => m.to))],
-    hasPiece: (sq) => !!game.get(sq),
-    isPromotion: (from, to) => game.get(from)?.type === "p" && (to[1] === "8" || to[1] === "1"),
-    onMove: (from, to, promo) => tryMove(from, to, promo),
-  });
-
   const undo = () => {
     player.cancel();
     setGame((g) => {
@@ -172,147 +165,162 @@ export default function NormalChess() {
   }
 
   const last = history[history.length - 1];
-  const squareStyles = last
-    ? { [last.from]: { background: "rgba(255,214,0,.4)" }, [last.to]: { background: "rgba(255,214,0,.4)" } }
-    : {};
+  const highlights = {};
+  if (last) { highlights[last.from] = "last"; highlights[last.to] = "last"; }
+  if (!over && game.inCheck()) {
+    const k = kingSquare(pos, game.turn());
+    if (k) highlights[k] = "check";
+  }
   const bestMove = fresh && info.pv[0];
-  const arrows = hint && bestMove ? [[bestMove.slice(0, 2), bestMove.slice(2, 4), "rgb(46,158,91)"]] : [];
+  const arrows = hint && bestMove && !over ? [{ from: bestMove.slice(0, 2), to: bestMove.slice(2, 4), tone: "hint" }] : [];
+  const pv = fresh && !over && info.pv.length ? pvToSan(fen, info.pv, 6) : "";
 
   const base = s.mode === "pve" ? s.color : "w";
-  const orientation = flip ? (base === "w" ? "black" : "white") : base === "w" ? "white" : "black";
+  const orientation = (base === "w") !== flip ? "white" : "black";
   const bottom = orientation === "white" ? "w" : "b";
   const top = bottom === "w" ? "b" : "w";
-  const [light, dark] = THEMES[s.theme];
-  const nameOf = (c) => `${SIDE[c]}${s.mode === "pve" ? (c === s.color ? " · You" : " · Stockfish") : ""}`;
+
+  const engineSub =
+    s.search === "elo" ? `Elo ${s.elo}` : s.search === "depth" ? `Depth ${s.depth}` : s.search === "time" ? `${s.time} ms / move` : `Skill ${s.skill}`;
+  const bar = (c) => (
+    <PlayerBar
+      color={c}
+      name={s.mode === "pve" ? (c === s.color ? "You" : "Stockfish 19") : SIDE[c]}
+      sub={s.mode === "pve" ? (c === s.color ? SIDE[c] : `${SIDE[c]} · ${engineSub}`) : "Pass & play"}
+      clock={timed ? clock : null}
+      flagged={flagged === c}
+      turn={!over && game.turn() === c}
+    />
+  );
 
   const status = flagged
     ? `${SIDE[flagged]} ran out of time — ${flagWin ? `${SIDE[winner]} wins` : "draw (insufficient material)"}`
     : game.isCheckmate() ? `Checkmate — ${game.turn() === "w" ? "Black" : "White"} wins`
-    : game.isStalemate() ? "Stalemate"
+    : game.isStalemate() ? "Stalemate — draw"
     : game.isDraw() ? "Draw"
-    : `${SIDE[game.turn()]} to move${game.inCheck() ? " (check)" : ""}${engineTurn ? " — engine thinking…" : ""}`;
-
-  const rows = [];
-  for (let i = 0; i < history.length; i += 2) rows.push([i / 2 + 1, history[i].san, history[i + 1]?.san ?? ""]);
+    : `${SIDE[game.turn()]} to move${game.inCheck() ? " — check" : ""}${engineTurn ? " · engine thinking…" : ""}`;
 
   return (
-    <div className="wrap">
-      <Link href="/" className="back">← All variants</Link>
-      <h1>♞ Normal Chess</h1>
-      <div className="layout">
-        <div className="bar" title="Evaluation">
-          <div className="white" style={{ height: `${whitePct}%` }} />
-        </div>
-
-        <div className="boardcol">
-          {timed && <ClockFace clock={clock} color={top} name={nameOf(top)} flagged={flagged === top} />}
-          <div className="boardwrap">
-            <Chessboard
-              position={fen}
-              boardOrientation={orientation}
-              {...input.boardProps}
-              arePiecesDraggable={!over && !engineTurn}
-              customLightSquareStyle={{ backgroundColor: light }}
-              customDarkSquareStyle={{ backgroundColor: dark }}
-              customSquareStyles={input.decorate(squareStyles)}
-              customArrows={arrows}
-              animationDuration={150}
-            />
-            {input.promo && <PromotionPicker {...input.promo} />}
+    <div className="page">
+      <PageHead title="Normal Chess" blurb="Standard chess against Stockfish 19, or pass & play on one screen." />
+      <div className="game">
+        <div className="game-main">
+          {bar(top)}
+          <div className="boardrow">
+            <div className="evalbar" title={`Evaluation ${evalText}`} data-flip={orientation === "black"}>
+              <div className="fill" style={{ height: `${whitePct}%` }} />
+            </div>
+            <div className="boardbox" style={themeVars(theme)}>
+              <Board
+                position={pos}
+                orientation={orientation}
+                interactive={!over && !engineTurn}
+                canSelect={(sq) => game.get(sq)?.color === game.turn()}
+                getTargets={(sq) => [...new Set(game.moves({ square: sq, verbose: true }).map((m) => m.to))]}
+                isPromotion={(from, to) => game.get(from)?.type === "p" && (to[1] === "8" || to[1] === "1")}
+                onMove={(from, to, promo) => tryMove(from, to, promo)}
+                showHints={showHints}
+                resetKey={`${fen}|${over}|${engineTurn}`}
+                promoColor={game.turn()}
+                highlights={highlights}
+                arrows={arrows}
+              />
+            </div>
           </div>
-          {timed && <ClockFace clock={clock} color={bottom} name={nameOf(bottom)} flagged={flagged === bottom} />}
+          {bar(bottom)}
         </div>
 
-        <div className="panel">
-          <div className="status">{status}</div>
-          <div className="eval">
-            Eval {evalText}{fresh && !over ? ` · depth ${info.depth}` : ""}
-            {fresh && !over && info.pv.length ? <div>PV: {info.pv.slice(0, 5).join(" ")}</div> : null}
+        <div className="game-side">
+          <div className="seg" role="group" aria-label="Mode">
+            <button type="button" aria-pressed={s.mode === "pve"} onClick={() => set("mode", "pve")}>vs Stockfish</button>
+            <button type="button" aria-pressed={s.mode === "pvp"} onClick={() => set("mode", "pvp")}>Pass &amp; play</button>
+          </div>
+
+          <div className="card">
+            <div className={`status${over ? " over" : ""}`}>{status}</div>
+            <div className="evalline">
+              <span>Eval <b>{evalText}</b></span>
+              {fresh && !over && <span>depth {info.depth}</span>}
+            </div>
+            {pv && <div className="pv">{pv}</div>}
           </div>
 
           <div className="row">
-            <button onClick={newGame}>New game</button>
-            <button className="alt" onClick={undo} disabled={!plies}>Undo</button>
-            <button className="alt" onClick={() => setFlip((f) => !f)}>Flip</button>
-            {s.mode === "pve" && (
-              <button className="alt" onClick={() => set("color", s.color === "w" ? "b" : "w")}>Swap sides</button>
-            )}
-            <button className={hint ? "on" : "alt"} onClick={() => setHint((h) => !h)}>Hint</button>
-            <button className={showHints ? "on" : "alt"} onClick={toggleHints} title="Show where the selected piece can move">Legal moves</button>
+            <button type="button" className="btn" onClick={newGame}><Icon name="plus" /> New game</button>
+            <button type="button" className="btn secondary" onClick={undo} disabled={!plies}><Icon name="undo" /> Undo</button>
+            <button type="button" className="btn secondary" onClick={() => setFlip((f) => !f)}><Icon name="flip" /> Flip</button>
+          </div>
+          <div className="row">
+            <button type="button" className="btn secondary" aria-pressed={hint} onClick={() => setHint((h) => !h)}><Icon name="bulb" /> Best move</button>
+            <button type="button" className="btn secondary" aria-pressed={showHints} onClick={() => setShowHints((h) => !h)}><Icon name="dots" /> Move hints</button>
           </div>
 
-          <TimeControlFields s={s} set={set} />
-          {tcKey !== gameKey && plies > 0 && <div className="small">Applies from the next new game.</div>}
-          {timed && plies < 2 && <div className="small">Clocks start after both sides have moved.</div>}
-
-          <label>Mode
-            <select value={s.mode} onChange={(e) => set("mode", e.target.value)}>
-              <option value="pve">vs Stockfish</option>
-              <option value="pvp">Pass &amp; play</option>
-            </select>
-          </label>
-
-          {s.mode === "pve" && (
-            <>
-              <label>Play as
-                <select value={s.color} onChange={(e) => set("color", e.target.value)}>
-                  <option value="w">White</option>
-                  <option value="b">Black</option>
-                </select>
-              </label>
-              <label>Strength by
-                <select value={s.search} onChange={(e) => set("search", e.target.value)}>
-                  <option value="skill">Skill level</option>
-                  <option value="elo">Elo</option>
-                  <option value="depth">Fixed depth</option>
-                  <option value="time">Thinking time</option>
-                </select>
-              </label>
-              {s.search === "skill" && (
-                <label>Skill (1–20)
-                  <input type="number" min="1" max="20" value={s.skill}
-                    onChange={(e) => set("skill", Math.min(20, Math.max(1, +e.target.value || 1)))} />
-                </label>
-              )}
-              {s.search === "elo" && (
-                <label>Elo (1320–3190)
-                  <input type="number" min="1320" max="3190" step="50" value={s.elo}
-                    onChange={(e) => set("elo", Math.min(3190, Math.max(1320, +e.target.value || 1320)))} />
-                </label>
-              )}
-              {s.search === "depth" && (
-                <label>Depth (1–36)
-                  <input type="number" min="1" max="36" value={s.depth}
-                    onChange={(e) => set("depth", Math.min(36, Math.max(1, +e.target.value || 1)))} />
-                </label>
-              )}
-              {s.search === "time" && (
-                <label>Max time/move (ms)
-                  <input type="number" min="100" max="10000" step="100" value={s.time}
-                    onChange={(e) => set("time", Math.min(10000, Math.max(100, +e.target.value || 100)))} />
-                </label>
-              )}
-            </>
-          )}
-
-          <label>Board
-            <select value={s.theme} onChange={(e) => set("theme", e.target.value)}>
-              {Object.keys(THEMES).map((t) => <option key={t}>{t}</option>)}
-            </select>
-          </label>
-
-          <div className="moves">
-            {rows.map(([n, w, b]) => (
-              <Row key={n} n={n} w={w} b={b} />
-            ))}
+          <div className="card">
+            <div className="card-title">Moves</div>
+            <MoveList sans={history.map((h) => h.san)} />
           </div>
-          <div className="small">{player.ready ? "Engine ready" : "Loading engine…"}</div>
+
+          <details className="card settings">
+            <summary>Settings</summary>
+            <div className="fields">
+              {s.mode === "pve" && (
+                <>
+                  <div className="field">Play as
+                    <div className="seg" role="group" aria-label="Play as">
+                      <button type="button" aria-pressed={s.color === "w"} onClick={() => set("color", "w")}>White</button>
+                      <button type="button" aria-pressed={s.color === "b"} onClick={() => set("color", "b")}>Black</button>
+                    </div>
+                  </div>
+                  <label className="field">Engine strength by
+                    <select className="input" value={s.search} onChange={(e) => set("search", e.target.value)}>
+                      <option value="skill">Skill level</option>
+                      <option value="elo">Elo</option>
+                      <option value="depth">Fixed depth</option>
+                      <option value="time">Thinking time</option>
+                    </select>
+                  </label>
+                  {s.search === "skill" && (
+                    <label className="field">Skill (1–20)
+                      <input className="input" type="number" min="1" max="20" value={s.skill}
+                        onChange={(e) => set("skill", Math.min(20, Math.max(1, +e.target.value || 1)))} />
+                    </label>
+                  )}
+                  {s.search === "elo" && (
+                    <label className="field">Elo (1320–3190)
+                      <input className="input" type="number" min="1320" max="3190" step="50" value={s.elo}
+                        onChange={(e) => set("elo", Math.min(3190, Math.max(1320, +e.target.value || 1320)))} />
+                    </label>
+                  )}
+                  {s.search === "depth" && (
+                    <label className="field">Depth (1–36)
+                      <input className="input" type="number" min="1" max="36" value={s.depth}
+                        onChange={(e) => set("depth", Math.min(36, Math.max(1, +e.target.value || 1)))} />
+                    </label>
+                  )}
+                  {s.search === "time" && (
+                    <label className="field">Max time per move (ms)
+                      <input className="input" type="number" min="100" max="10000" step="100" value={s.time}
+                        onChange={(e) => set("time", Math.min(10000, Math.max(100, +e.target.value || 100)))} />
+                    </label>
+                  )}
+                </>
+              )}
+
+              <TimeControlFields s={s} set={set} />
+              {tcKey !== gameKey && plies > 0 && <p className="note">Applies from the next new game.</p>}
+              {timed && plies < 2 && <p className="note">Clocks start after both sides have moved.</p>}
+
+              <label className="field">Board
+                <select className="input" value={theme} onChange={(e) => setTheme(e.target.value)}>
+                  {Object.keys(THEMES).map((t) => <option key={t}>{t}</option>)}
+                </select>
+              </label>
+            </div>
+          </details>
+
+          {s.mode === "pve" && <p className="muted small">{player.ready ? "Engine ready." : "Loading engine…"}</p>}
         </div>
       </div>
     </div>
   );
-}
-
-function Row({ n, w, b }) {
-  return (<><span>{n}.</span><span>{w}</span><span>{b}</span></>);
 }

@@ -28,47 +28,48 @@ export function MpLobby({ mp, withTime = true }) {
   }, [mp.status]);
 
   return (
-    <div className="lobby">
-      <div className="panel">
-        <strong>Your name</strong>
-        <input className="text" value={name} maxLength={20}
+    <div className="stack">
+      <label className="field namefield">Your name
+        <input className="input" value={name} maxLength={20}
           onChange={(e) => setName(e.target.value)} onBlur={() => mp.rename(name)} />
-      </div>
+      </label>
 
-      <div className="panel">
-        <strong>Create a game</strong>
-        <label>Play as
-          <select value={s.color} onChange={(e) => set("color", e.target.value)}>
-            <option value="r">Random</option>
-            <option value="w">White</option>
-            <option value="b">Black</option>
-          </select>
-        </label>
-        {withTime && <TimeControlFields s={s} set={set} />}
-        <button onClick={() => mp.create(s.color, withTime ? resolveTc(s) : { min: 0, inc: 0 })}>Create game</button>
-      </div>
-
-      <div className="panel">
-        <strong>Join with a code</strong>
-        <div className="row">
-          <input className="text code" value={code} maxLength={4} placeholder="ABCD"
-            onChange={(e) => setCode(e.target.value.toUpperCase())} />
-          <button disabled={code.length < 4} onClick={() => mp.join(code)}>Join</button>
-        </div>
-      </div>
-
-      <div className="panel">
-        <strong>Open games on your network</strong>
-        {mp.lobby.length === 0 && <div className="small">None right now — create one and share the code.</div>}
-        {mp.lobby.map((r) => (
-          <div className="open" key={r.code}>
-            <span>
-              <b>{r.host}</b>{withTime ? ` · ${tcLabel(r.tc)}` : ""}
-              <div className="small">You'd play {SIDE[r.yourColor]} · {r.code}</div>
-            </span>
-            <button onClick={() => mp.join(r.code)}>Join</button>
+      <div className="lobby">
+        <div className="card stack">
+          <div className="card-title">Create a game</div>
+          <div className="field">Play as
+            <div className="seg" role="group" aria-label="Play as">
+              {[["r", "Random"], ["w", "White"], ["b", "Black"]].map(([v, label]) => (
+                <button type="button" key={v} aria-pressed={s.color === v} onClick={() => set("color", v)}>{label}</button>
+              ))}
+            </div>
           </div>
-        ))}
+          {withTime && <TimeControlFields s={s} set={set} />}
+          <button type="button" className="btn" onClick={() => mp.create(s.color, withTime ? resolveTc(s) : { min: 0, inc: 0 })}>
+            Create game
+          </button>
+        </div>
+
+        <div className="card stack">
+          <div className="card-title">Join with a code</div>
+          <div className="row nowrap">
+            <input className="input code" value={code} maxLength={4} placeholder="ABCD" aria-label="Room code"
+              onChange={(e) => setCode(e.target.value.toUpperCase())} />
+            <button type="button" className="btn" disabled={code.length < 4} onClick={() => mp.join(code)}>Join</button>
+          </div>
+
+          <div className="card-title spaced">Open games</div>
+          {mp.lobby.length === 0 && <p className="muted small">None right now — create one and share the code.</p>}
+          {mp.lobby.map((r) => (
+            <div className="open" key={r.code}>
+              <span>
+                <b>{r.host}</b>{withTime ? ` · ${tcLabel(r.tc)}` : ""}
+                <span className="muted small block">You&apos;d play {SIDE[r.yourColor]} · {r.code}</span>
+              </span>
+              <button type="button" className="btn secondary sm" onClick={() => mp.join(r.code)}>Join</button>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -78,11 +79,11 @@ export function MpLobby({ mp, withTime = true }) {
 export function WrongVariant({ mp, room }) {
   const premove = room.variant === "premove";
   return (
-    <div className="panel" style={{ maxWidth: 420 }}>
-      <div className="status">You're already in a {premove ? "Premove Chess" : "Multiplayer chess"} game.</div>
+    <div className="card stack" style={{ maxWidth: 440 }}>
+      <div className="status">You&apos;re already in a {premove ? "Premove Chess" : "Multiplayer chess"} game.</div>
       <div className="row">
-        <Link href={`/play/${premove ? "premovechess" : "multiplayer"}`}><button>Go to it</button></Link>
-        <button className="alt" onClick={mp.leave}>Leave it</button>
+        <Link href={`/play/${premove ? "premovechess" : "multiplayer"}`} className="btn">Go to it</Link>
+        <button type="button" className="btn secondary" onClick={mp.leave}>Leave it</button>
       </div>
     </div>
   );
