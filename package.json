@@ -1,0 +1,20 @@
+{
+  "name": "stockfish-chess-nextjs",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "node scripts/run.js dev",
+    "build": "next build",
+    "start": "node scripts/run.js start",
+    "dev:next": "next dev -p 3737",
+    "server": "node server/multiplayer.mjs"
+  },
+  "dependencies": {
+    "chess.js": "^1.0.0",
+    "next": "^14.2.15",
+    "react": "^18.3.1",
+    "react-chessboard": "^4.7.0",
+    "react-dom": "^18.3.1",
+    "ws": "^8.18.0"
+  }
+}
