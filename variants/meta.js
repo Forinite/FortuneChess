@@ -1,5 +1,5 @@
 // Variant registry (metadata only — it must NOT import the game components, or the home page would
-// compile every game and the whole chess stack just to show three cards).
+// compile every game and the whole chess stack just to show a few cards).
 //
 // To add a variant:
 //  1. create variants/<id>/<Component>.js (a client component)
@@ -19,15 +19,15 @@ export const VARIANTS = [
     route: "multiplayer",
     name: "Multiplayer",
     piece: "wK",
-    blurb: "Play a friend over the internet or your local network. Room codes and invite links.",
-    tags: ["online", "2 players", "clocks"],
+    blurb: "One live board. Take a seat for a blitz game, or watch and chat with other spectators.",
+    tags: ["online", "blitz", "spectators"],
   },
   {
     id: "premove",
     route: "premovechess",
     name: "Premove Chess",
     piece: "wR",
-    blurb: "One minute to queue moves blind, then the game plays itself. An illegal premove — or running out — loses.",
+    blurb: "One minute to queue moves blind, then the game plays itself. Optional king capture and boards up to 15×15.",
     tags: ["online", "2 players", "blind"],
   },
 ];

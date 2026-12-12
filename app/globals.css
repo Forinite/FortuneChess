@@ -1,5 +1,5 @@
 /* ============================================================
-   Stockfish Chess — design system
+   Paper Chess — design system
    Warm paper + ink palette, serif headings, one deep-green accent.
    Light by default; dark via :root[data-theme="dark"] (set before paint by app/layout.js).
    ============================================================ */
@@ -99,7 +99,6 @@ code { background: var(--surface-2); padding: 1px 6px; border-radius: 5px; font-
 .board {
   position: relative;
   width: 100%;
-  aspect-ratio: 1;
   border-radius: 6px;
   overflow: hidden;
   background: var(--sq-light);
@@ -114,8 +113,8 @@ code { background: var(--surface-2); padding: 1px 6px; border-radius: 5px; font-
 .squares rect { fill: var(--sq-light); }
 .squares path { fill: var(--sq-dark); }
 .board .cell { position: absolute; width: 12.5%; height: 12.5%; pointer-events: none; }
-.coord { position: absolute; font: 700 2.3cqw/1 var(--font-sans); pointer-events: none; }
-.coord.file { bottom: 0.55cqw; width: 12.5%; text-align: right; padding-right: 0.75cqw; }
+.coord { position: absolute; font: 700 calc(2.3cqw * var(--k, 1))/1 var(--font-sans); pointer-events: none; }
+.coord.file { bottom: 0.55cqw; text-align: right; padding-right: calc(0.75cqw * var(--k, 1)); }
 .coord.rank { left: 0.75cqw; margin-top: 0.55cqw; }
 .coord.on-light { color: var(--sq-dark); }
 .coord.on-dark { color: var(--sq-light); }
@@ -127,7 +126,7 @@ code { background: var(--surface-2); padding: 1px 6px; border-radius: 5px; font-
 .hl.check { background: radial-gradient(circle, rgba(225, 40, 30, 0.9) 0, rgba(225, 40, 30, 0.45) 45%, transparent 72%); }
 
 .hint i { position: absolute; inset: 0; margin: auto; width: 28%; height: 28%; border-radius: 50%; background: rgba(20, 70, 40, 0.34); }
-.hint.cap i { width: 90%; height: 90%; background: none; border: 1.2cqw solid rgba(20, 70, 40, 0.34); }
+.hint.cap i { width: 90%; height: 90%; background: none; border: calc(1.2cqw * var(--k, 1)) solid rgba(20, 70, 40, 0.34); }
 
 .arrows { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .arrow line { stroke: currentColor; }
@@ -237,8 +236,8 @@ code { background: var(--surface-2); padding: 1px 6px; border-radius: 5px; font-
 
 /* ---------- game layout ---------- */
 .game { display: flex; flex-wrap: wrap; gap: 28px; justify-content: center; align-items: flex-start; }
-.game-main { flex: 0 1 min(680px, max(340px, calc(100vh - 210px))); min-width: min(100%, 300px); display: flex; flex-direction: column; gap: 8px; }
-@supports (height: 100dvh) { .game-main { flex-basis: min(680px, max(340px, calc(100dvh - 210px))); } }
+.game-main { flex: 0 1 min(680px, max(340px, calc((100vh - 210px) * var(--ar, 1)))); min-width: min(100%, 300px); display: flex; flex-direction: column; gap: 8px; }
+@supports (height: 100dvh) { .game-main { flex-basis: min(680px, max(340px, calc((100dvh - 210px) * var(--ar, 1)))); } }
 .game-side { flex: 0 1 360px; min-width: min(100%, 300px); display: flex; flex-direction: column; gap: 12px; }
 .boardrow { display: flex; gap: 8px; align-items: stretch; }
 .boardbox { flex: 1; min-width: 0; }
@@ -306,3 +305,8 @@ code { background: var(--surface-2); padding: 1px 6px; border-radius: 5px; font-
   .clock { min-width: 74px; font-size: 1.1rem; }
   .pagehead h1 { font-size: 1.6rem; }
 }
+
+/* ---------- table (seats + spectator chat) ---------- */
+.seats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.chat { max-height: 260px; min-height: 120px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; overflow-wrap: anywhere; }
+.chat b { margin-right: 6px; }

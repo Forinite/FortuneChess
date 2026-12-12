@@ -4,10 +4,10 @@ import ThemeToggle from "../components/ThemeToggle";
 import { Piece } from "../components/Pieces";
 
 export const metadata = {
-  title: "Stockfish Chess",
-  description: "Play Stockfish 19 in your browser, or a friend online. Includes Premove Chess.",
-  applicationName: "Stockfish Chess",
-  appleWebApp: { capable: true, title: "Stockfish Chess", statusBarStyle: "default" },
+  title: "Paper Chess",
+  description: "Chess and chess variants: play the engine, a friend online, or try Premove Chess.",
+  applicationName: "Paper Chess",
+  appleWebApp: { capable: true, title: "Paper Chess", statusBarStyle: "default" },
 };
 
 export const viewport = {
@@ -30,7 +30,7 @@ export default function RootLayout({ children }) {
           <div className="topbar-in">
             <Link href="/" className="brand">
               <span className="brand-mark"><Piece piece="wN" /></span>
-              <span>Stockfish Chess</span>
+              <span>Paper Chess</span>
             </Link>
             <ThemeToggle />
           </div>

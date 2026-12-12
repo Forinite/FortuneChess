@@ -1,6 +1,6 @@
-# Stockfish Chess — Next.js
+# Paper Chess
 
-Stockfish 19 (WebAssembly) in a Web Worker, a dependency-free React chess board, online/LAN multiplayer, and a blind "Premove Chess" variant.
+Stockfish 19 (WebAssembly) in a Web Worker, a dependency-free React chess board, a shared live board with spectators, and a blind "Premove Chess" variant.
 
 ## Run
 ```bash
@@ -21,9 +21,9 @@ Both open http://localhost:3737 and also start the multiplayer server on :3738 (
 - `app/` — `layout.js` (header, theme), `page.js` (home), `play/<route>/page.js` (one per game), `globals.css` (the whole design system: tokens, light/dark, board, layout)
 - `variants/meta.js` — registry used by the home page; `variants/<id>/…` — the game components
 - `components/Board.js` — the board (drag **or** click-to-move, hints, arrows, markers, promotion picker) · `Pieces.js` · `PlayerBar.js` · `MoveList.js` …
-- `lib/` — `position.js` (FEN → map), `premoveGeometry.js`, `planBoard.js`, `notation.js` (SAN), `explainIllegal.js`, `themes.js`, `timeControl.js`
+- `lib/` — `premoveRules.mjs` (Premove engine for any board size, used by server and browser), `position.js` (FEN → map), `premoveGeometry.js`, `planBoard.js`, `notation.js` (SAN), `explainIllegal.js`, `themes.js`, `timeControl.js`
 - `hooks/` — `useStockfish.js`, `useChessClock.js`, `useMultiplayer.js`, `usePref.js`
-- `server/multiplayer.mjs` — WebSocket game server (authoritative, uses chess.js)
+- `server/multiplayer.mjs` — WebSocket game server (authoritative) · `server/table.mjs` — the shared board (uses chess.js)
 
 To add a variant: create `variants/<id>/<Name>.js` (a `"use client"` component), a route `app/play/<route>/page.js` that renders it, and an entry in `variants/meta.js`.
 
@@ -47,8 +47,8 @@ Two parts, because Vercel only runs short-lived functions and the multiplayer se
 Steps:
 1. Push this folder to GitHub. On Render: *New → Blueprint* → pick the repo (or *New → Web Service*: build `npm install --omit=dev --ignore-scripts`, start `node server/multiplayer.mjs`). Note the address it gives you, e.g. `https://chess-game-server.onrender.com` (open it: it says "ok").
 2. On Vercel: *Add New → Project* → import the same repo (framework: Next.js, nothing else to set). Before deploying add the environment variable **`NEXT_PUBLIC_WS_URL` = `wss://chess-game-server.onrender.com`** (note `wss://`, not `https://`). It is read when the site is built, so after changing it press *Redeploy*.
-3. Back on Render set **`ALLOWED_ORIGINS`** to your site address (e.g. `https://my-chess.vercel.app`; several separated by commas; `*` wildcards like `https://*.vercel.app` work but then **any** Vercel project could use your server). Without it anyone's page may connect.
-4. Open `https://my-chess.vercel.app/play/multiplayer`; the invite link is the public address, so friends anywhere can join with it or the room code.
+3. Back on Render set **`ALLOWED_ORIGINS`** to your site address (e.g. `https://paperchess.vercel.app`; several separated by commas; `*` wildcards like `https://*.vercel.app` work but then **any** Vercel project could use your server). Without it anyone's page may connect.
+4. Open `https://paperchess.vercel.app/play/multiplayer`; anyone who opens it can watch, chat, or take a free seat.
 
 Things to know:
 - Run **one** game-server instance: games live in its memory, so a restart/redeploy ends running games. Render's free plan sleeps after ~15 minutes without visitors; the first connection then takes up to a minute (the page shows "Connecting…" and keeps retrying).
@@ -56,12 +56,17 @@ Things to know:
 - Stockfish multi-threading needs the cross-origin isolation headers set in `next.config.js`; Vercel serves them. Keep any other embedded content same-origin.
 - **Installable web app:** the site has a manifest and icon, so phones/Chrome/Edge offer *Install app* / *Add to Home screen*. It still needs a connection (no offline mode).
 
-## Multiplayer (LAN)
-- Lobby with room codes, an open-games list and invite links; resign, draw offers, rematch (colours swap), reconnects. Rooms live in memory.
-- Each browser **tab** is its own player. Other devices open `http://<your-LAN-IP>:3737/play/multiplayer`; allow Node through the firewall for ports 3737 and 3738.
-- Play vs Stockfish should be opened via `localhost` (the engine's multi-threading needs a secure context).
+## Multiplayer: the shared board (`server/table.mjs`)
+- One table for the whole site: two seats, everyone else is a spectator. Blitz only (3+0, 3+2, 5+0, 5+3; default 5+0). The first player to sit picks the time control.
+- Spectator chat is never sent to seated players. There are no accounts, so a player could still read it from a second device or tab.
+- First move within 30 s or the seat is freed. Disconnected mid-game for 60 s = forfeit. After a game the players have 30 s to agree a rematch, then both seats open.
+- Each browser **tab** is its own visitor. On a LAN, others open `http://<your-LAN-IP>:3737/play/multiplayer`; allow ports 3737 and 3738 through the firewall.
 
 ## Premove Chess
+Private rooms with a code or invite link. Before creating one the host chooses:
+- **Rules:** *Checkmate* (standard) or *King capture* (no checks or draws; take the king to win).
+- **Board:** 8×8, 15×15, or any width and height from 8 to 15. The normal setup sits in a centred 8×8 block (with an odd size the spare row/column is on Black's side / the h-side), sliding pieces cross the whole board, and pawns promote on the far edge.
+
 Both players get **60 s** (`PLAN_MS` in the server) to queue moves without seeing the other's pieces move. Then the game plays itself, one ply per second. An **illegal premove**, or **no premove left on your turn**, loses.
 - Premoves must follow how the piece moves (`lib/premoveGeometry.js`). Blockers are ignored (the board will have changed) and you may "capture" your own piece — a recapture if the opponent takes there first.
 - Whether a premove is really legal is decided when it is played, by the server.

@@ -8,13 +8,15 @@ const WS_PORT = process.env.NEXT_PUBLIC_WS_PORT || 3738;
 const WS_URL = (process.env.NEXT_PUBLIC_WS_URL || "").trim();
 const serverUrl = () => WS_URL || `${location.protocol === "https:" ? "wss" : "ws"}://${location.hostname}:${WS_PORT}`;
 
-/** Connection to the game server (LAN or online): lobby list, current room snapshot, actions. */
-export function useMultiplayer(variant = "normal") {
+/** Connection to the game server (LAN or online). `view` is "premove" (rooms) or "table" (the shared board). */
+export function useMultiplayer(view = "premove") {
   const [status, setStatus] = useState("connecting"); // connecting | open | closed
   const [everOpened, setEverOpened] = useState(false);
   const [replaced, setReplaced] = useState(false);
   const [lobby, setLobby] = useState([]);
   const [room, setRoom] = useState(null);
+  const [table, setTable] = useState(null);
+  const [chat, setChat] = useState([]);
   const [addrs, setAddrs] = useState([]);
   const [error, setError] = useState(null);
   const [name, setName] = useState("");
@@ -38,7 +40,7 @@ export function useMultiplayer(variant = "normal") {
         tries = 0;
         setStatus("open");
         setEverOpened(true);
-        sock.send(JSON.stringify({ t: "hello", token: ident.current.token, name: ident.current.name }));
+        sock.send(JSON.stringify({ t: "hello", token: ident.current.token, name: ident.current.name, view }));
       };
       sock.onmessage = (e) => {
         let m;
@@ -46,6 +48,9 @@ export function useMultiplayer(variant = "normal") {
         if (m.t === "lobby") { setLobby(m.rooms); setRoom(null); }
         else if (m.t === "state") setRoom({ ...m.room, recvAt: performance.now() });
         else if (m.t === "left") setRoom(null);
+        else if (m.t === "table") setTable({ ...m.table, recvAt: performance.now() });
+        else if (m.t === "chat") setChat(m.messages);
+        else if (m.t === "chatline") setChat((list) => [...list.slice(-99), m.line]);
         else if (m.t === "info") setAddrs(m.addrs || []);
         else if (m.t === "error") setError(m.message);
       };
@@ -87,14 +92,17 @@ export function useMultiplayer(variant = "normal") {
     ident.current.name = clean;
     saveName(clean);
     setName(clean);
-    send({ t: "hello", token: ident.current.token, name: clean });
-  }, [send]);
+    send({ t: "hello", token: ident.current.token, name: clean, view });
+  }, [send, view]);
 
   return {
-    status, everOpened, replaced, lobby: lobby.filter((r) => (r.variant || "normal") === variant), room, addrs, error, name, rename,
-    create: (color, tc) => send({ t: "create", variant, color, tc }),
-    join: (code) => send({ t: "join", variant, code }),
+    status, everOpened, replaced, lobby, room, table, chat, addrs, error, name, rename,
+    create: (color, opts) => send({ t: "create", color, opts }),
+    join: (code) => send({ t: "join", code }),
     plan: (moves) => send({ t: "plan", moves }),
+    sit: (color, tc) => send({ t: "sit", color, tc }),
+    stand: () => send({ t: "stand" }),
+    say: (text) => send({ t: "chat", text }),
     move: (from, to, promotion) => send({ t: "move", from, to, promotion }),
     resign: () => send({ t: "resign" }),
     draw: (action) => send({ t: "draw", action }),

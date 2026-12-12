@@ -7,10 +7,10 @@ export default function Home() {
   return (
     <div className="page">
       <section className="hero">
-        <p className="eyebrow">Stockfish 19 · runs in your browser</p>
-        <h1>Chess, three ways.</h1>
+        <p className="eyebrow">Chess and its variants</p>
+        <h1>Paper Chess</h1>
         <p className="lede">
-          Play the engine, a friend online, or a game where you have to commit to your moves before you see the board change.
+          Play the engine, take a seat at the live board, or commit to your moves before you see the board change.
         </p>
       </section>
 
@@ -30,7 +30,7 @@ export default function Home() {
       </div>
 
       <p className="foot muted small">
-        The engine runs inside your browser. Multiplayer games only talk to the small game server (yours: on this network, or the one this site is set up with).
+        Stockfish 19 runs inside your browser. Online games only talk to the Paper Chess game server.
       </p>
     </div>
   );

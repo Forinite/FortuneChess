@@ -1,9 +1,10 @@
-// LAN multiplayer server: authoritative chess rooms over WebSocket.
+// Paper Chess game server (LAN or online): Premove Chess rooms and the shared table, over WebSocket.
 // Run via `npm run dev` / `npm start` (scripts/run.js starts it next to Next.js).
 import http from "node:http";
 import os from "node:os";
-import { Chess } from "chess.js";
 import { WebSocketServer } from "ws";
+import { cleanOpts, newGame, parseUci, playMove, FILES } from "../lib/premoveRules.mjs";
+import { createTable } from "./table.mjs";
 
 // Hosting platforms (Render, Railway, Fly...) hand the port over as PORT. Locally WS_PORT / 3738 is used.
 const PORT = Number(process.env.PORT || process.env.WS_PORT) || 3738;
@@ -38,14 +39,13 @@ const players = new Map(); // token -> { token, name, ws, roomCode }
 const PLAN_MS = 60_000; // Premove Chess: planning time
 const STEP_MS = 1_000; // Premove Chess: one ply per second while the game plays itself
 const PLAN_GRACE_MS = 500; // lag allowance for the very last premoves
-const UCI_RE = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
 const inProgress = (room) => room.status === "playing" || room.status === "planning";
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const opp = (c) => (c === "w" ? "b" : "w");
 const now = () => Date.now();
 const send = (ws, msg) => ws && ws.readyState === 1 && ws.send(JSON.stringify(msg));
-const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 const err = (p, message) => send(p.ws, { t: "error", message });
+const table = createTable({ players, send });
 
 function lanAddrs() {
   return Object.values(os.networkInterfaces())
@@ -59,41 +59,9 @@ function cleanName(n) {
   return s || "Player";
 }
 
-function cleanTc(tc) {
-  const min = Number(tc?.min);
-  const inc = Number(tc?.inc);
-  if (min === 0) return { min: 0, inc: 0 };
-  return {
-    min: Number.isFinite(min) ? clamp(min, 0.25, 180) : 10,
-    inc: Number.isFinite(inc) ? clamp(inc, 0, 60) : 0,
-  };
-}
-
-function hasMatingMaterial(chess, color) {
-  let minors = 0;
-  for (const row of chess.board()) {
-    for (const p of row) {
-      if (!p || p.color !== color) continue;
-      if (p.type === "p" || p.type === "r" || p.type === "q") return true;
-      if (p.type === "n" || p.type === "b") minors++;
-    }
-  }
-  return minors >= 2;
-}
-
 const colorOf = (room, token) => (room.seats.w === token ? "w" : room.seats.b === token ? "b" : null);
 const roomOf = (p) => (p.roomCode ? rooms.get(p.roomCode) : null);
-const isConnected = (token) => players.get(token)?.ws?.readyState === 1;
-
-function freshClock(tc) {
-  const ms = tc.min * 60000;
-  return { w: ms, b: ms, active: null, since: 0 };
-}
-
-function remaining(room, c) {
-  const k = room.clock;
-  return k[c] - (k.active === c ? now() - k.since : 0);
-}
+const isConnected = (token) => players.get(token)?.ws?.readyState === 1 && players.get(token).view === "premove";
 
 function seatInfo(room, c) {
   const token = room.seats[c];
@@ -107,21 +75,13 @@ function snapshot(room, you) {
     v: ++room.v,
     status: room.status,
     result: room.result,
-    tc: room.tc,
-    fen: room.chess.fen(),
-    turn: room.chess.turn(),
-    check: room.chess.inCheck(),
+    opts: room.opts,
+    pos: room.game.pos,
+    turn: room.game.turn,
     sans: room.sans,
     last: room.last,
     players: { w: seatInfo(room, "w"), b: seatInfo(room, "b") },
-    clock: {
-      w: Math.max(0, remaining(room, "w")),
-      b: Math.max(0, remaining(room, "b")),
-      active: room.clock.active,
-    },
-    drawOffer: room.drawOffer,
     rematch: room.rematch,
-    variant: room.variant,
     round: room.round,
     planTotal: PLAN_MS,
     planLeft: room.status === "planning" ? Math.max(0, room.planEnds - now()) : 0,
@@ -145,15 +105,14 @@ function lobbyList() {
       code: r.code,
       host: players.get(r.seats[r.hostColor])?.name ?? "Player",
       yourColor: opp(r.hostColor),
-      tc: r.tc,
-      variant: r.variant,
+      opts: r.opts,
     }));
 }
 
 function broadcastLobby() {
   const list = lobbyList();
   for (const p of players.values()) {
-    if (!p.roomCode && p.ws) send(p.ws, { t: "lobby", rooms: list });
+    if (!p.roomCode && p.ws && p.view === "premove") send(p.ws, { t: "lobby", rooms: list });
   }
 }
 
@@ -167,52 +126,12 @@ function newCode() {
 
 function endGame(room, result) {
   if (room.status === "over") return;
-  clearTimeout(room.flagTimer);
   clearTimeout(room.planTimer);
   clearInterval(room.execTimer);
-  const k = room.clock;
-  if (k.active) {
-    k[k.active] = Math.max(0, k[k.active] - (now() - k.since));
-    k.active = null;
-  }
   room.status = "over";
   room.result = result;
-  room.drawOffer = null;
   room.rematch = { w: false, b: false };
   pushState(room);
-}
-
-function flagResult(room, loser) {
-  const winner = opp(loser);
-  return hasMatingMaterial(room.chess, winner)
-    ? { winner, loser, reason: "timeout" }
-    : { winner: null, loser, reason: "timeout vs insufficient material" };
-}
-
-function scheduleFlag(room) {
-  clearTimeout(room.flagTimer);
-  const c = room.clock.active;
-  if (room.status !== "playing" || !c) return;
-  room.flagTimer = setTimeout(() => {
-    if (room.status !== "playing" || !room.clock.active) return;
-    const a = room.clock.active;
-    if (remaining(room, a) <= 0) {
-      room.clock[a] = 0;
-      endGame(room, flagResult(room, a));
-    } else scheduleFlag(room);
-  }, Math.max(0, remaining(room, c)) + 30);
-}
-
-function newGameInRoom(room) {
-  room.chess = new Chess();
-  room.sans = [];
-  room.last = null;
-  room.status = "playing";
-  room.result = null;
-  room.drawOffer = null;
-  room.rematch = { w: false, b: false };
-  room.clock = freshClock(room.tc);
-  clearTimeout(room.flagTimer);
 }
 
 // ---------- message handlers ----------
@@ -231,7 +150,10 @@ function hello(ws, m) {
   p.ws = ws;
   ws.player = p;
   p.name = cleanName(m.name);
+  p.view = m.view === "table" ? "table" : "premove";
   send(ws, { t: "info", addrs: lanAddrs() });
+  if (p.view === "table") return table.enter(p);
+  if (table.isSeated(p.token)) table.leave(p.token); // a seated player moved to another page
   const room = roomOf(p);
   if (room && colorOf(room, p.token)) pushState(room);
   else p.roomCode = null;
@@ -241,14 +163,12 @@ function hello(ws, m) {
 function create(p, m) {
   if (roomOf(p)) return err(p, "You are already in a game");
   if (rooms.size >= MAX_ROOMS) return err(p, "The server is full right now, try again in a few minutes");
-  const variant = m.variant === "premove" ? "premove" : "normal";
-  const tc = variant === "premove" ? { min: 0, inc: 0 } : cleanTc(m.tc);
   const color = m.color === "w" || m.color === "b" ? m.color : Math.random() < 0.5 ? "w" : "b";
   const code = newCode();
+  const opts = cleanOpts(m.opts); // the host's setup: board size and rules
   const room = {
-    code, tc, variant, hostColor: color, seats: { w: null, b: null },
-    chess: new Chess(), sans: [], last: null, status: "waiting", result: null,
-    clock: freshClock(tc), flagTimer: null, drawOffer: null,
+    code, opts, hostColor: color, seats: { w: null, b: null },
+    game: newGame(opts), sans: [], last: null, status: "waiting", result: null,
     rematch: { w: false, b: false }, v: 0, emptySince: null,
     plans: { w: [], b: [] }, idx: { w: 0, b: 0 }, round: 0, planEnds: 0, planTimer: null, execTimer: null,
   };
@@ -264,97 +184,11 @@ function join(p, m) {
   const room = rooms.get(String(m.code ?? "").toUpperCase().trim());
   if (!room) return err(p, "Game not found — check the code");
   if (room.status !== "waiting" || (room.seats.w && room.seats.b)) return err(p, "That game is already full");
-  const wanted = m.variant === "premove" ? "premove" : "normal";
-  if (room.variant !== wanted)
-    return err(p, `That code is for ${room.variant === "premove" ? "Premove Chess" : "Multiplayer chess"}`);
   const color = room.seats.w ? "b" : "w";
   room.seats[color] = p.token;
   p.roomCode = room.code;
-  if (room.variant === "premove") startPlanning(room);
-  else {
-    room.status = "playing";
-    pushState(room);
-  }
+  startPlanning(room);
   broadcastLobby();
-}
-
-function move(p, m) {
-  const room = roomOf(p);
-  if (!room || room.status !== "playing" || room.variant === "premove") return;
-  const color = colorOf(room, p.token);
-  if (!color || room.chess.turn() !== color) return pushState(room);
-  const sq = /^[a-h][1-8]$/;
-  if (!sq.test(m.from) || !sq.test(m.to)) return pushState(room);
-  const promotion = typeof m.promotion === "string" && /^[qrbn]$/.test(m.promotion) ? m.promotion : undefined;
-
-  const timed = room.tc.min > 0;
-  if (timed && room.clock.active === color && remaining(room, color) <= 0) {
-    room.clock[color] = 0;
-    return endGame(room, flagResult(room, color));
-  }
-
-  let mv;
-  try {
-    mv = room.chess.move({ from: m.from, to: m.to, promotion });
-  } catch {
-    err(p, "Illegal move");
-    return pushState(room);
-  }
-  room.sans.push(mv.san);
-  room.last = { from: mv.from, to: mv.to };
-  room.drawOffer = null;
-  const plies = room.sans.length;
-  const t = now();
-
-  if (timed) {
-    const k = room.clock;
-    if (k.active === color) k[color] -= t - k.since;
-    k.active = null;
-    if (plies > 2) k[color] += room.tc.inc * 1000;
-  }
-
-  const chess = room.chess;
-  if (chess.isGameOver()) {
-    let result;
-    if (chess.isCheckmate()) result = { winner: color, reason: "checkmate" };
-    else if (chess.isStalemate()) result = { winner: null, reason: "stalemate" };
-    else if (chess.isThreefoldRepetition()) result = { winner: null, reason: "threefold repetition" };
-    else if (chess.isInsufficientMaterial()) result = { winner: null, reason: "insufficient material" };
-    else result = { winner: null, reason: "50-move rule" };
-    return endGame(room, result);
-  }
-
-  if (timed && plies >= 2) {
-    room.clock.active = chess.turn();
-    room.clock.since = t;
-  }
-  scheduleFlag(room);
-  pushState(room);
-}
-
-function resign(p) {
-  const room = roomOf(p);
-  const color = room && colorOf(room, p.token);
-  if (!room || !color || room.status !== "playing" || room.variant === "premove") return;
-  endGame(room, { winner: opp(color), reason: "resignation" });
-}
-
-function draw(p, action) {
-  const room = roomOf(p);
-  const color = room && colorOf(room, p.token);
-  if (!room || !color || room.status !== "playing" || room.variant === "premove") return;
-  if (action === "offer") {
-    if (room.drawOffer || !room.seats[opp(color)]) return;
-    room.drawOffer = color;
-  } else if (action === "accept") {
-    if (room.drawOffer && room.drawOffer !== color) return endGame(room, { winner: null, reason: "agreement" });
-    return;
-  } else if (action === "decline") {
-    if (room.drawOffer && room.drawOffer !== color) room.drawOffer = null;
-  } else if (action === "cancel") {
-    if (room.drawOffer === color) room.drawOffer = null;
-  }
-  pushState(room);
 }
 
 function rematch(p) {
@@ -364,8 +198,7 @@ function rematch(p) {
   room.rematch[color] = true;
   if (room.rematch.w && room.rematch.b) {
     [room.seats.w, room.seats.b] = [room.seats.b, room.seats.w]; // swap colours
-    if (room.variant === "premove") return startPlanning(room);
-    newGameInRoom(room);
+    return startPlanning(room);
   }
   pushState(room);
 }
@@ -387,7 +220,6 @@ function leave(p) {
 }
 
 function destroyRoom(room) {
-  clearTimeout(room.flagTimer);
   clearTimeout(room.planTimer);
   clearInterval(room.execTimer);
   rooms.delete(room.code);
@@ -399,11 +231,10 @@ function destroyRoom(room) {
 function startPlanning(room) {
   clearTimeout(room.planTimer);
   clearInterval(room.execTimer);
-  room.chess = new Chess();
+  room.game = newGame(room.opts);
   room.sans = [];
   room.last = null;
   room.result = null;
-  room.drawOffer = null;
   room.rematch = { w: false, b: false };
   room.plans = { w: [], b: [] };
   room.idx = { w: 0, b: 0 };
@@ -417,12 +248,14 @@ function startPlanning(room) {
 function plan(p, m) {
   const room = roomOf(p);
   const color = room && colorOf(room, p.token);
-  if (!room || !color || room.variant !== "premove") return;
+  if (!room || !color) return;
   if (room.status !== "planning" || now() > room.planEnds + PLAN_GRACE_MS) {
     err(p, "Planning time is over");
     return pushState(room);
   }
-  if (!Array.isArray(m.moves) || m.moves.length > 300 || !m.moves.every((u) => typeof u === "string" && UCI_RE.test(u))) {
+  const onBoard = (s) => FILES.indexOf(s[0]) < room.opts.w && Number(s.slice(1)) <= room.opts.h;
+  const valid = (u) => { const x = parseUci(u); return !!x && onBoard(x.from) && onBoard(x.to); };
+  if (!Array.isArray(m.moves) || m.moves.length > 300 || !m.moves.every(valid)) {
     err(p, "Invalid premove list");
     return pushState(room);
   }
@@ -440,17 +273,9 @@ function startExecution(room) {
   room.execTimer = setInterval(() => step(room), STEP_MS);
 }
 
-function boardResult(chess, mover) {
-  if (chess.isCheckmate()) return { winner: mover, reason: "checkmate" };
-  if (chess.isStalemate()) return { winner: null, reason: "stalemate" };
-  if (chess.isThreefoldRepetition()) return { winner: null, reason: "threefold repetition" };
-  if (chess.isInsufficientMaterial()) return { winner: null, reason: "insufficient material" };
-  return { winner: null, reason: "50-move rule" };
-}
-
 function step(room) {
   if (room.status !== "playing") return clearInterval(room.execTimer);
-  const mover = room.chess.turn();
+  const mover = room.game.turn;
   const list = room.plans[mover];
   const i = room.idx[mover];
   if (i >= list.length) {
@@ -460,19 +285,17 @@ function step(room) {
     });
   }
   const uci = list[i];
-  let mv;
-  try {
-    mv = room.chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
-  } catch {
+  const played = playMove(room.game, uci);
+  if (!played) {
     return endGame(room, {
       winner: opp(mover), loser: mover, reason: "illegal premove",
       failed: { color: mover, index: i, move: uci },
     });
   }
   room.idx[mover] = i + 1;
-  room.sans.push(mv.san);
-  room.last = { from: mv.from, to: mv.to };
-  if (room.chess.isGameOver()) endGame(room, boardResult(room.chess, mover));
+  room.sans.push(played.san);
+  room.last = { from: played.from, to: played.to };
+  if (played.result) endGame(room, played.result);
   else pushState(room);
 }
 
@@ -480,12 +303,10 @@ function handle(ws, m) {
   if (m.t === "hello") return hello(ws, m);
   const p = ws.player;
   if (!p || p.ws !== ws) return;
+  if (p.view === "table") return table.handle(p, m);
   switch (m.t) {
     case "create": return create(p, m);
     case "join": return join(p, m);
-    case "move": return move(p, m);
-    case "resign": return resign(p);
-    case "draw": return draw(p, m.action);
     case "rematch": return rematch(p);
     case "leave": return leave(p);
     case "plan": return plan(p, m);
@@ -522,6 +343,7 @@ wss.on("connection", (ws, req) => {
     if (!p || p.ws !== ws) return;
     p.ws = null;
     p.lastSeen = now();
+    if (p.view === "table") table.leave(p.token);
     const room = roomOf(p);
     if (room) pushState(room);
     broadcastLobby();
@@ -544,7 +366,7 @@ setInterval(() => {
     }
   }
   for (const [token, p] of players) {
-    if (!p.ws && (!p.roomCode || !rooms.has(p.roomCode))) players.delete(token);
+    if (!p.ws && !table.isSeated(token) && (!p.roomCode || !rooms.has(p.roomCode))) players.delete(token);
   }
   broadcastLobby();
 }, 15_000);

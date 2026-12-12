@@ -9,4 +9,4 @@ services:
     healthCheckPath: /
     envVars:
       - key: ALLOWED_ORIGINS
-        value: https://YOUR-SITE.vercel.app   # change to your Vercel address (comma-separate several)
+        value: https://paperchess.vercel.app   # your site address (comma-separate several)

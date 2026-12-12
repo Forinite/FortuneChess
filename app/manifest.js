@@ -1,9 +1,9 @@
 // Makes the site installable ("Add to Home screen" / "Install app"). Shown in standalone mode without browser bars.
 export default function manifest() {
   return {
-    name: "Stockfish Chess",
-    short_name: "Chess",
-    description: "Play Stockfish 19 in your browser, or a friend online.",
+    name: "Paper Chess",
+    short_name: "Paper Chess",
+    description: "Chess and chess variants: play the engine or a friend online.",
     start_url: "/",
     display: "standalone",
     background_color: "#f3efe5",

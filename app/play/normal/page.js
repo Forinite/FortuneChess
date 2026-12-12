@@ -1,6 +1,6 @@
 import NormalChess from "../../../variants/normal/NormalChess";
 
-export const metadata = { title: "Normal Chess — Stockfish Chess" };
+export const metadata = { title: "Normal Chess — Paper Chess" };
 
 export default function Page() {
   return <NormalChess />;

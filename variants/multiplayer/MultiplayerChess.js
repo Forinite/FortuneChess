@@ -1,12 +1,10 @@
 "use client";
 import { Chess } from "chess.js";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Board from "../../components/Board";
 import ConnectionNotice from "../../components/ConnectionNotice";
 import Icon from "../../components/Icon";
-import InviteBox from "../../components/InviteBox";
 import MoveList from "../../components/MoveList";
-import { MpLobby, WrongVariant } from "../../components/MpLobby";
 import PageHead from "../../components/PageHead";
 import PlayerBar from "../../components/PlayerBar";
 import { useMultiplayer } from "../../hooks/useMultiplayer";
@@ -16,19 +14,16 @@ import { DEFAULT_THEME, THEMES, themeVars } from "../../lib/themes";
 import { tcLabel } from "../../lib/timeControl";
 
 const SIDE = { w: "White", b: "Black" };
+const BLITZ = ["3+0", "3+2", "5+0", "5+3"];
 
 export default function MultiplayerChess() {
-  const mp = useMultiplayer();
+  const mp = useMultiplayer("table");
   return (
     <div className="page">
-      <PageHead title="Multiplayer" blurb="Normal chess against another person — over the internet or on your network. Share the room code or invite link." />
+      <PageHead title="Multiplayer" blurb="One shared board, blitz only. Take a free seat to play; everyone else watches and chats." />
       {mp.error && <div className="toast" role="alert">{mp.error}</div>}
       <ConnectionNotice mp={mp} />
-      {!mp.replaced && (mp.status === "open" || mp.room) && (
-        mp.room
-          ? (mp.room.variant || "normal") !== "normal" ? <WrongVariant mp={mp} room={mp.room} /> : <Game mp={mp} />
-          : <MpLobby mp={mp} />
-      )}
+      {!mp.replaced && mp.table && <Game mp={mp} />}
     </div>
   );
 }
@@ -36,16 +31,92 @@ export default function MultiplayerChess() {
 function resultText(room) {
   const r = room.result;
   if (!r) return "";
-  const who = r.winner === room.you ? "You win" : r.winner ? "You lose" : "Draw";
+  const who = !r.winner ? "Draw" : !room.you ? "Game over" : r.winner === room.you ? "You win" : "You lose";
   const how = r.winner
     ? `${SIDE[r.winner]} wins ${r.reason === "checkmate" ? "by checkmate" : r.reason === "timeout" ? "on time" : "by resignation"}`
     : r.reason;
   return `${who} — ${how}`;
 }
 
+/** Spectators only: the server never sends these messages to the two players. */
+function Chat({ mp }) {
+  const [text, setText] = useState("");
+  const box = useRef(null);
+  useEffect(() => {
+    if (box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [mp.chat]);
+  const submit = (e) => {
+    e.preventDefault();
+    if (!text.trim() || mp.status !== "open") return;
+    mp.say(text);
+    setText("");
+  };
+  return (
+    <div className="card stack tight">
+      <div className="card-title">Spectator chat</div>
+      <div className="chat" ref={box} aria-live="polite">
+        {mp.chat.length === 0 && <p className="muted small">No messages yet. The players can&apos;t see this chat.</p>}
+        {mp.chat.map((m) => <div key={m.id}><b>{m.name}</b>{m.text}</div>)}
+      </div>
+      <form className="row nowrap" onSubmit={submit}>
+        <input className="input" value={text} maxLength={300} placeholder="Say something…" aria-label="Chat message"
+          onChange={(e) => setText(e.target.value)} />
+        <button type="submit" className="btn" disabled={!text.trim()}>Send</button>
+      </form>
+    </div>
+  );
+}
+
+/** Name, time control and the two seat buttons, shown to spectators. */
+function Seats({ mp }) {
+  const { table } = mp;
+  const [tc, setTc] = usePref("tableTc", "5+0");
+  const [name, setName] = useState(mp.name);
+  useEffect(() => setName(mp.name), [mp.name]);
+
+  const playing = table.status === "playing";
+  const occupied = !!(table.players.w || table.players.b);
+  const full = !!(table.players.w && table.players.b);
+  const sit = (color) => {
+    const [min, inc] = tc.split("+").map(Number);
+    mp.sit(color, { min, inc });
+  };
+  return (
+    <div className="card stack tight">
+      <label className="field">Your name
+        <input className="input" value={name} maxLength={20} onChange={(e) => setName(e.target.value)} onBlur={() => mp.rename(name)} />
+      </label>
+      {playing || full ? (
+        <p className="muted small">
+          {playing ? "Both seats are taken. They open up after this game." : "The players have a moment to agree a rematch, then both seats open."}
+        </p>
+      ) : (
+        <>
+          {occupied ? (
+            <p className="muted small">Time control: {tcLabel(table.tc)}. The game starts as soon as you sit.</p>
+          ) : (
+            <label className="field">Time control (blitz)
+              <select className="input" value={tc} onChange={(e) => setTc(e.target.value)}>
+                {BLITZ.map((v) => <option key={v} value={v}>{v.replace("+", " + ")}</option>)}
+              </select>
+            </label>
+          )}
+          <div className="seats">
+            {["w", "b"].map((c) => (
+              <button type="button" className="btn" key={c} disabled={!!table.players[c]} onClick={() => sit(c)}>
+                {table.players[c] ? `${SIDE[c]} taken` : `Play ${SIDE[c]}`}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function Game({ mp }) {
-  const { room } = mp;
-  const you = room.you;
+  const room = mp.table;
+  const you = room.you; // null = spectator
   const other = you === "w" ? "b" : "w";
   const [flip, setFlip] = useState(false);
   const [theme, setTheme] = usePref("boardTheme", DEFAULT_THEME);
@@ -53,11 +124,11 @@ function Game({ mp }) {
   const [fen, setFen] = useState(room.fen);
 
   // Server is the source of truth: every snapshot (even a rejected move) resyncs the board
-  useEffect(() => setFen(room.fen), [room.v]);
+  useEffect(() => setFen(room.fen), [room]);
 
   const playing = room.status === "playing";
   const myTurn = playing && room.turn === you;
-  const orientation = (you === "w") !== flip ? "white" : "black";
+  const orientation = (you !== "b") !== flip ? "white" : "black";
   const bottom = orientation === "white" ? "w" : "b";
   const top = bottom === "w" ? "b" : "w";
   const timed = room.tc.min > 0;
@@ -85,17 +156,14 @@ function Game({ mp }) {
     }
   };
 
-  const nameOf = (c) => {
-    const p = room.players[c];
-    return p ? p.name : c === you ? "You" : "Opponent";
-  };
+  const nameOf = (c) => room.players[c]?.name ?? `${SIDE[c]} — free seat`;
   const subOf = (c) => `${SIDE[c]}${c === you ? " · you" : ""}${room.players[c] && !room.players[c].connected ? " · offline" : ""}`;
   const flaggedColor = room.result?.reason?.startsWith("timeout") ? room.result.loser : null;
 
   const status =
-    room.status === "waiting" ? "Waiting for an opponent to join…"
+    room.status === "open" ? (you ? "Waiting for an opponent…" : room.players.w || room.players.b ? "One seat is free" : "The board is free")
     : room.status === "over" ? resultText(room)
-    : `${myTurn ? "Your move" : "Opponent's move"} (${SIDE[room.turn]})${room.check ? " — check" : ""}`;
+    : `${you ? (myTurn ? "Your move" : "Opponent's move") : "To move"} (${SIDE[room.turn]})${room.check ? " — check" : ""}`;
 
   const highlights = {};
   if (room.last) { highlights[room.last.from] = "last"; highlights[room.last.to] = "last"; }
@@ -104,9 +172,9 @@ function Game({ mp }) {
     if (k) highlights[k] = "check";
   }
 
-  const leave = () => {
-    if (playing && !window.confirm("Leaving now counts as a resignation. Leave the game?")) return;
-    mp.leave();
+  const stand = () => {
+    if (playing && !window.confirm("Leaving your seat now counts as a resignation. Leave it?")) return;
+    mp.stand();
   };
   const opponentSeat = room.players[other];
 
@@ -130,7 +198,7 @@ function Game({ mp }) {
               onMove={(from, to, promo) => tryMove(from, to, promo)}
               showHints={showHints}
               resetKey={`${fen}|${myTurn}`}
-              promoColor={you}
+              promoColor={you || "w"}
               highlights={highlights}
             />
           </div>
@@ -140,17 +208,20 @@ function Game({ mp }) {
 
       <div className="game-side">
         <div className="card">
-          <div className={`status${room.status === "over" ? ` over ${room.result?.winner === you ? "win" : room.result?.winner ? "lose" : ""}` : ""}`}>{status}</div>
-          <div className="muted small">Room {room.code} · {tcLabel(room.tc)} · you play {SIDE[you]}</div>
-          {playing && opponentSeat && !opponentSeat.connected && (
-            <p className="notice bad" style={{ marginTop: 10 }}>Opponent disconnected — waiting for them to return…</p>
+          <div className={`status${room.status === "over" ? ` over ${you && room.result?.winner === you ? "win" : you && room.result?.winner ? "lose" : ""}` : ""}`}>{status}</div>
+          <div className="muted small">
+            {room.status === "open" && !room.players.w && !room.players.b ? "Blitz" : tcLabel(room.tc)} · {you ? `you play ${SIDE[you]}` : "you're spectating"} · {room.watching} watching
+          </div>
+          {playing && you && opponentSeat && !opponentSeat.connected && (
+            <p className="notice bad" style={{ marginTop: 10 }}>Opponent disconnected. They have a minute to return.</p>
           )}
-          {room.status !== "waiting" && !opponentSeat && <p className="notice bad" style={{ marginTop: 10 }}>Opponent left the game.</p>}
+          {playing && you && room.sans.length < 2 && <p className="notice" style={{ marginTop: 10 }}>Each side has 30 seconds to make its first move.</p>}
+          {you && <p className="muted small" style={{ marginTop: 6 }}>Spectator chat is hidden while you have a seat.</p>}
         </div>
 
-        {room.status === "waiting" && <InviteBox room={room} addrs={mp.addrs} pageId="multiplayer" />}
+        {!you && <Seats mp={mp} />}
 
-        {playing && room.drawOffer === other && (
+        {playing && you && room.drawOffer === other && (
           <div className="card offer">
             <span>Opponent offers a draw</span>
             <div className="row">
@@ -159,12 +230,12 @@ function Game({ mp }) {
             </div>
           </div>
         )}
-        {room.status === "over" && room.rematch[other] && !room.rematch[you] && (
+        {you && room.status === "over" && room.rematch[other] && !room.rematch[you] && (
           <p className="notice">Opponent wants a rematch (colors swap).</p>
         )}
 
         <div className="row">
-          {playing && (
+          {playing && you && (
             <>
               <button type="button" className="btn secondary" onClick={() => window.confirm("Resign this game?") && mp.resign()}>
                 <Icon name="flag" /> Resign
@@ -173,7 +244,7 @@ function Game({ mp }) {
               {room.drawOffer === you && <button type="button" className="btn secondary" onClick={() => mp.draw("cancel")}>Cancel draw offer</button>}
             </>
           )}
-          {room.status === "over" && opponentSeat && (
+          {you && room.status === "over" && opponentSeat && (
             <button type="button" className="btn" onClick={mp.rematch} disabled={room.rematch[you]}>
               {room.rematch[you] ? "Waiting for opponent…" : room.rematch[other] ? "Accept rematch" : "Rematch"}
             </button>
@@ -181,9 +252,11 @@ function Game({ mp }) {
         </div>
         <div className="row">
           <button type="button" className="btn secondary" onClick={() => setFlip((f) => !f)}><Icon name="flip" /> Flip</button>
-          <button type="button" className="btn secondary" aria-pressed={showHints} onClick={() => setShowHints((h) => !h)}><Icon name="dots" /> Move hints</button>
-          <button type="button" className="btn quiet" onClick={leave}>Leave</button>
+          {you && <button type="button" className="btn secondary" aria-pressed={showHints} onClick={() => setShowHints((h) => !h)}><Icon name="dots" /> Move hints</button>}
+          {you && <button type="button" className="btn quiet" onClick={stand}>Leave seat</button>}
         </div>
+
+        {!you && <Chat mp={mp} />}
 
         <div className="card">
           <div className="card-title">Moves</div>

@@ -5,7 +5,7 @@ import ConnectionNotice from "../../components/ConnectionNotice";
 import Icon from "../../components/Icon";
 import InviteBox from "../../components/InviteBox";
 import MoveList from "../../components/MoveList";
-import { MpLobby, WrongVariant } from "../../components/MpLobby";
+import { MpLobby } from "../../components/MpLobby";
 import PageHead from "../../components/PageHead";
 import PlayerBar from "../../components/PlayerBar";
 import { useMultiplayer } from "../../hooks/useMultiplayer";
@@ -14,7 +14,7 @@ import { explainIllegal } from "../../lib/explainIllegal";
 import { numbered, planSans, sanOf } from "../../lib/notation";
 import { applyPlan } from "../../lib/planBoard";
 import { premoveTargets } from "../../lib/premoveGeometry";
-import { START, fenToPos } from "../../lib/position";
+import { optsLabel, parseUci, rankOf, startBoard } from "../../lib/premoveRules.mjs";
 import { DEFAULT_THEME, THEMES, themeVars } from "../../lib/themes";
 import { fmtClock } from "../../lib/timeControl";
 
@@ -31,11 +31,7 @@ export default function PremoveChess() {
       />
       {mp.error && <div className="toast" role="alert">{mp.error}</div>}
       <ConnectionNotice mp={mp} />
-      {!mp.replaced && (mp.status === "open" || mp.room) && (
-        mp.room
-          ? mp.room.variant !== "premove" ? <WrongVariant mp={mp} room={mp.room} /> : <Game mp={mp} />
-          : <MpLobby mp={mp} withTime={false} />
-      )}
+      {!mp.replaced && (mp.status === "open" || mp.room) && (mp.room ? <Game mp={mp} /> : <MpLobby mp={mp} />)}
     </div>
   );
 }
@@ -70,8 +66,8 @@ function Chips({ items }) {
 /** SAN of the `i`-th move of `color` as it was really played (from the server's move list). */
 const playedSan = (sans, color, i) => sans[i * 2 + (color === "b" ? 1 : 0)];
 
-function chipsFor(plan, color, { done = 0, current = -1, bad = -1, badSan = "", sans = [] }) {
-  const planned = planSans(plan, color);
+function chipsFor(plan, color, { opts, done = 0, current = -1, bad = -1, badSan = "", sans = [] }) {
+  const planned = planSans(plan, color, opts);
   return planned.map((p, i) => {
     if (i < done) return { text: numbered(i, color, playedSan(sans, color, i) ?? p), state: "done" };
     if (i === bad) return { text: numbered(i, color, badSan), state: "bad" };
@@ -92,8 +88,9 @@ function Game({ mp }) {
   useEffect(() => setPlan(room.plan ?? []), [room.round]);
 
   const planning = room.status === "planning";
-  const planPos = useMemo(() => applyPlan(plan, you), [plan, you]);
-  const realPos = useMemo(() => (room.status === "waiting" ? START : fenToPos(room.fen)), [room.fen, room.status]);
+  const { opts } = room;
+  const planPos = useMemo(() => applyPlan(plan, you, opts), [plan, you, opts.w, opts.h]);
+  const realPos = room.status === "waiting" ? startBoard(opts) : room.pos;
   const pos = planning ? planPos : realPos;
   const orientation = (you === "w") !== flip ? "white" : "black";
   const bottom = orientation === "white" ? "w" : "b";
@@ -109,8 +106,8 @@ function Game({ mp }) {
     const piece = planPos[from];
     if (!piece || piece[0] !== you || from === to) return false;
     // only squares this piece could ever move to (own pieces may be "captured": it's a recapture)
-    if (!premoveTargets(planPos, from, plan).includes(to)) return false;
-    const isPromo = piece[1] === "P" && (to[1] === "8" || to[1] === "1");
+    if (!premoveTargets(planPos, from, plan, opts).includes(to)) return false;
+    const isPromo = piece[1] === "P" && rankOf(to) === (you === "w" ? opts.h : 1);
     edit([...plan, from + to + (isPromo ? promo || "q" : "")]);
     return true;
   };
@@ -120,14 +117,14 @@ function Game({ mp }) {
   let attempt = null;
   if (room.status === "over" && failed?.move) {
     const c = failed.color;
-    const from = failed.move.slice(0, 2), to = failed.move.slice(2, 4), promo = failed.move[4];
-    const intended = applyPlan((room.plans?.[c] ?? []).slice(0, failed.index), c)[from]; // what they meant to move
+    const { from, to, promo } = parseUci(failed.move);
+    const intended = applyPlan((room.plans?.[c] ?? []).slice(0, failed.index), c, opts)[from]; // what they meant to move
     const actual = realPos[from]?.[0] === c ? realPos[from] : null;
     const moved = actual ?? intended;
     attempt = {
       color: c, index: failed.index, from, to, intended, moved,
       san: sanOf(realPos, from, to, promo, moved),
-      reason: explainIllegal({ pos: realPos, from, to, color: c, intended }),
+      reason: explainIllegal({ pos: realPos, from, to, color: c, intended, opts }),
     };
   }
 
@@ -136,10 +133,10 @@ function Game({ mp }) {
   let marks = [];
   const ghosts = [];
   if (planning && plan.length) {
-    const u = plan[plan.length - 1];
-    highlights[u.slice(0, 2)] = "plan";
-    highlights[u.slice(2, 4)] = "plan";
-    arrows = plan.slice(-12).map((u2) => ({ from: u2.slice(0, 2), to: u2.slice(2, 4), tone: "plan" }));
+    const u = parseUci(plan[plan.length - 1]);
+    highlights[u.from] = "plan";
+    highlights[u.to] = "plan";
+    arrows = plan.slice(-12).map((u2) => ({ ...parseUci(u2), tone: "plan" }));
   } else if (!planning && room.last) {
     highlights[room.last.from] = "last";
     highlights[room.last.to] = "last";
@@ -168,6 +165,7 @@ function Game({ mp }) {
     if (!r.winner) return `${who} — ${r.reason}`;
     const how =
       r.reason === "checkmate" ? `${SIDE[r.winner]} wins by checkmate`
+      : r.reason === "king captured" ? `${SIDE[r.winner]} captured the king`
       : r.reason === "out of premoves" ? `${SIDE[r.loser]} ran out of premoves`
       : r.reason === "illegal premove" ? `${SIDE[r.loser]} made an illegal premove`
       : `${SIDE[r.winner]} wins by resignation`;
@@ -188,18 +186,20 @@ function Game({ mp }) {
   const bar = (c) => <PlayerBar color={c} name={nameOf(c)} sub={subOf(c)} turn={room.status === "playing" && room.turn === c} />;
 
   return (
-    <div className="game">
+    <div className="game" style={{ "--ar": opts.w / opts.h }}>
       <div className="game-main">
         {bar(top)}
         <div className="boardrow">
           <div className="boardbox" style={themeVars(theme)}>
             <Board
               position={pos}
+              cols={opts.w}
+              rows={opts.h}
               orientation={orientation}
               interactive={planning}
               canSelect={(sq) => planning && planPos[sq]?.[0] === you}
-              getTargets={(sq) => premoveTargets(planPos, sq, plan)}
-              isPromotion={(from, to) => planPos[from] === `${you}P` && (to[1] === "8" || to[1] === "1")}
+              getTargets={(sq) => premoveTargets(planPos, sq, plan, opts)}
+              isPromotion={(from, to) => planPos[from] === `${you}P` && rankOf(to) === (you === "w" ? opts.h : 1)}
               onMove={(from, to, promo) => addMove(from, to, promo)}
               showHints={showHints}
               resetKey={`${planning}|${plan.join(",")}`}
@@ -217,7 +217,7 @@ function Game({ mp }) {
       <div className="game-side">
         <div className="card">
           <div className={`status${room.status === "over" ? ` over ${r?.winner === you ? "win" : r?.winner ? "lose" : ""}` : ""}`}>{status}</div>
-          <div className="muted small">Room {room.code} · you play {SIDE[you]}</div>
+          <div className="muted small">Room {room.code} · {optsLabel(opts)} · you play {SIDE[you]}</div>
           {room.status !== "waiting" && !opponentSeat && <p className="notice bad" style={{ marginTop: 10 }}>Opponent left the game.</p>}
         </div>
 
@@ -255,7 +255,7 @@ function Game({ mp }) {
                   <button type="button" className="btn quiet sm" disabled={!plan.length} onClick={() => edit([])}>Clear</button>
                 </div>
               </div>
-              <Chips items={chipsFor(plan, you, {})} />
+              <Chips items={chipsFor(plan, you, { opts })} />
               <p className="muted small">
                 Click a piece, then a square (or drag). Pieces move the way they normally do, but blockers are ignored
                 and you may &ldquo;capture&rdquo; your own piece — that&apos;s a recapture if the opponent takes there first.
@@ -268,7 +268,7 @@ function Game({ mp }) {
         {room.status === "playing" && (
           <div className="card stack tight">
             <div className="card-title">Your premoves ({room.plan.length})</div>
-            <Chips items={chipsFor(room.plan, you, { done: room.executed, current: room.executed, sans: room.sans })} />
+            <Chips items={chipsFor(room.plan, you, { opts, done: room.executed, current: room.executed, sans: room.sans })} />
           </div>
         )}
 
@@ -279,6 +279,7 @@ function Game({ mp }) {
                 <div className="card-title">{c === you ? "Your" : "Opponent's"} premoves · {SIDE[c]}</div>
                 <Chips
                   items={chipsFor(room.plans[c], c, {
+                    opts,
                     done: room.idx[c],
                     bad: attempt && attempt.color === c ? attempt.index : -1,
                     badSan: attempt?.san,

@@ -1,14 +1,12 @@
 "use client";
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { resolveTc, tcLabel } from "../lib/timeControl";
-import TimeControlFields from "./TimeControlFields";
+import { MAX_SIZE, MIN_SIZE, cleanOpts, optsLabel } from "../lib/premoveRules.mjs";
 
 const SIDE = { w: "White", b: "Black" };
 
-/** Lobby shared by the multiplayer variants. `withTime` shows the time-control picker. */
-export function MpLobby({ mp, withTime = true }) {
-  const [s, setS] = useState({ color: "r", tcId: "10+0", cMin: "10", cInc: "0" });
+/** Premove Chess lobby: the host picks colour, rules and board size, then shares the code. */
+export function MpLobby({ mp }) {
+  const [s, setS] = useState({ color: "r", kingCapture: false, board: "8", cw: "12", ch: "12" });
   const [code, setCode] = useState("");
   const [name, setName] = useState(mp.name);
   const set = (k, v) => setS((p) => ({ ...p, [k]: v }));
@@ -44,8 +42,36 @@ export function MpLobby({ mp, withTime = true }) {
               ))}
             </div>
           </div>
-          {withTime && <TimeControlFields s={s} set={set} />}
-          <button type="button" className="btn" onClick={() => mp.create(s.color, withTime ? resolveTc(s) : { min: 0, inc: 0 })}>
+          <div className="field">Rules
+            <div className="seg" role="group" aria-label="Rules">
+              <button type="button" aria-pressed={!s.kingCapture} onClick={() => set("kingCapture", false)}>Checkmate</button>
+              <button type="button" aria-pressed={s.kingCapture} onClick={() => set("kingCapture", true)}>King capture</button>
+            </div>
+            <span className="note">{s.kingCapture ? "No checks. Take the king to win." : "Standard chess rules."}</span>
+          </div>
+          <div className="field">Board
+            <div className="seg" role="group" aria-label="Board size">
+              {[["8", "8×8"], ["15", "15×15"], ["custom", "Custom"]].map(([v, label]) => (
+                <button type="button" key={v} aria-pressed={s.board === v} onClick={() => set("board", v)}>{label}</button>
+              ))}
+            </div>
+          </div>
+          {s.board === "custom" && (
+            <div className="two">
+              {[["cw", "Width"], ["ch", "Height"]].map(([k, label]) => (
+                <label className="field" key={k}>{label} ({MIN_SIZE}–{MAX_SIZE})
+                  <input className="input" type="number" min={MIN_SIZE} max={MAX_SIZE} value={s[k]}
+                    onChange={(e) => set(k, e.target.value)}
+                    onBlur={() => set(k, String(cleanOpts({ w: s[k] }).w))} />
+                </label>
+              ))}
+            </div>
+          )}
+          <button type="button" className="btn" onClick={() => mp.create(s.color, cleanOpts({
+            kingCapture: s.kingCapture,
+            w: s.board === "custom" ? s.cw : s.board,
+            h: s.board === "custom" ? s.ch : s.board,
+          }))}>
             Create game
           </button>
         </div>
@@ -63,27 +89,13 @@ export function MpLobby({ mp, withTime = true }) {
           {mp.lobby.map((r) => (
             <div className="open" key={r.code}>
               <span>
-                <b>{r.host}</b>{withTime ? ` · ${tcLabel(r.tc)}` : ""}
+                <b>{r.host}</b> · {optsLabel(r.opts)}
                 <span className="muted small block">You&apos;d play {SIDE[r.yourColor]} · {r.code}</span>
               </span>
               <button type="button" className="btn secondary sm" onClick={() => mp.join(r.code)}>Join</button>
             </div>
           ))}
         </div>
-      </div>
-    </div>
-  );
-}
-
-/** Shown when you're already seated in a game of a different multiplayer variant. */
-export function WrongVariant({ mp, room }) {
-  const premove = room.variant === "premove";
-  return (
-    <div className="card stack" style={{ maxWidth: 440 }}>
-      <div className="status">You&apos;re already in a {premove ? "Premove Chess" : "Multiplayer chess"} game.</div>
-      <div className="row">
-        <Link href={`/play/${premove ? "premovechess" : "multiplayer"}`} className="btn">Go to it</Link>
-        <button type="button" className="btn secondary" onClick={mp.leave}>Leave it</button>
       </div>
     </div>
   );

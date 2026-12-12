@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { FILES } from "../lib/position";
+import { FILES, fileOf, rankOf } from "../lib/premoveRules.mjs";
 import { Piece } from "./Pieces";
 
 /**
@@ -24,27 +24,35 @@ import { Piece } from "./Pieces";
  * Move input: drag a piece, or click it and then click a destination square.
  */
 const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
-const xy = (sq, flipped) => {
-  const f = FILES.indexOf(sq[0]);
-  const r = Number(sq[1]);
-  return flipped ? { x: 7 - f, y: r - 1 } : { x: f, y: 8 - r };
+const xy = (sq, flipped, cols, rows) => {
+  const f = fileOf(sq);
+  const r = rankOf(sq);
+  return flipped ? { x: cols - 1 - f, y: r - 1 } : { x: f, y: rows - r };
 };
-const squareAt = (x, y, flipped) => FILES[flipped ? 7 - x : x] + (flipped ? y + 1 : 8 - y);
-const cell = (sq, flipped) => {
-  const { x, y } = xy(sq, flipped);
-  return { left: `${x * 12.5}%`, top: `${y * 12.5}%` };
+const squareAt = (x, y, flipped, cols, rows) => FILES[flipped ? cols - 1 - x : x] + (flipped ? y + 1 : rows - y);
+const cell = (sq, flipped, cols, rows) => {
+  const { x, y } = xy(sq, flipped, cols, rows);
+  return { left: `${(x * 100) / cols}%`, top: `${(y * 100) / rows}%`, width: `${100 / cols}%`, height: `${100 / rows}%` };
 };
-const DARK_SQUARES = (() => {
+const darkSquares = (cols, rows) => {
   let d = "";
-  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) if ((x + y) % 2 === 1) d += `M${x} ${y}h1v1h-1z`;
+  // a1 is dark from either side of the board
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) if ((x + rows - y) % 2 === 1) d += `M${x} ${y}h1v1h-1z`;
   return d;
-})();
-const ORDER = [];
-for (let r = 8; r >= 1; r--) for (const f of FILES) ORDER.push(f + r);
-const signature = (pos) => ORDER.map((s) => pos[s] || "-").join("");
+};
+const flippedDarkSquares = (cols, rows) => {
+  let d = "";
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) if ((cols - 1 - x + y + 1) % 2 === 1) d += `M${x} ${y}h1v1h-1z`;
+  return d;
+};
+const squareList = (cols, rows) => {
+  const out = [];
+  for (let r = rows; r >= 1; r--) for (let f = 0; f < cols; f++) out.push(FILES[f] + r);
+  return out;
+};
 
 /** Which pieces moved? -> { toSquare: fromSquare }, so they can slide instead of jumping. */
-function slideMap(prev, now) {
+function slideMap(prev, now, ORDER) {
   const gone = [];
   for (const s of ORDER) if (prev[s] && prev[s] !== now[s]) gone.push(s);
   if (gone.length > 3) return {}; // big jump (new game, several undos): no animation
@@ -57,8 +65,8 @@ function slideMap(prev, now) {
   return out;
 }
 
-function Arrow({ a, flipped }) {
-  const p = xy(a.from, flipped), q = xy(a.to, flipped);
+function Arrow({ a, flipped, cols, rows }) {
+  const p = xy(a.from, flipped, cols, rows), q = xy(a.to, flipped, cols, rows);
   const x1 = p.x + 0.5, y1 = p.y + 0.5, x2 = q.x + 0.5, y2 = q.y + 0.5;
   const dx = x2 - x1, dy = y2 - y1;
   const len = Math.hypot(dx, dy) || 1;
@@ -76,6 +84,8 @@ function Arrow({ a, flipped }) {
 
 export default function Board({
   position,
+  cols = 8,
+  rows = 8,
   orientation = "white",
   interactive = true,
   canSelect = () => false,
@@ -103,10 +113,12 @@ export default function Board({
   const [hover, setHover] = useState(null);
 
   // Remember what moved so pieces slide to their new squares (kept until the position changes again)
+  const order = squareList(cols, rows);
+  const signature = (pos) => order.map((s) => pos[s] || "-").join("");
   const anim = useRef({ sig: signature(position), prev: position, slides: {} });
   const sig = signature(position);
   if (sig !== anim.current.sig) {
-    const slides = slideMap(anim.current.prev, position);
+    const slides = slideMap(anim.current.prev, position, order);
     if (dropped.current) delete slides[dropped.current];
     dropped.current = null;
     anim.current = { sig, prev: position, slides };
@@ -137,17 +149,17 @@ export default function Board({
 
   const locate = (e) => {
     const r = boardRef.current.getBoundingClientRect();
-    const x = Math.floor(((e.clientX - r.left) / r.width) * 8);
-    const y = Math.floor(((e.clientY - r.top) / r.height) * 8);
-    const inside = x >= 0 && x < 8 && y >= 0 && y < 8;
-    return { sq: inside ? squareAt(x, y, flipped) : null, rect: r };
+    const x = Math.floor(((e.clientX - r.left) / r.width) * cols);
+    const y = Math.floor(((e.clientY - r.top) / r.height) * rows);
+    const inside = x >= 0 && x < cols && y >= 0 && y < rows;
+    return { sq: inside ? squareAt(x, y, flipped, cols, rows) : null, rect: r };
   };
 
   const placeFloat = () => {
     const el = floatRef.current;
     if (!el) return;
     const r = boardRef.current.getBoundingClientRect();
-    const size = r.width / 8;
+    const size = r.width / cols;
     el.style.width = `${size}px`;
     el.style.height = `${size}px`;
     el.style.transform = `translate(${pointer.current.x - r.left - size / 2}px, ${pointer.current.y - r.top - size / 2}px)`;
@@ -236,6 +248,7 @@ export default function Board({
   return (
     <div
       ref={boardRef}
+      style={{ aspectRatio: `${cols} / ${rows}`, "--k": 8 / cols }}
       className={`board${interactive ? " interactive" : ""}${hover ? " hot" : ""}${className ? ` ${className}` : ""}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -245,36 +258,38 @@ export default function Board({
       role="img"
       aria-label="Chess board"
     >
-      <svg className="squares" viewBox="0 0 8 8" preserveAspectRatio="none" shapeRendering="crispEdges" aria-hidden="true">
-        <rect width="8" height="8" />
-        <path d={DARK_SQUARES} />
+      <svg className="squares" viewBox={`0 0 ${cols} ${rows}`} preserveAspectRatio="none" shapeRendering="crispEdges" aria-hidden="true">
+        <rect width={cols} height={rows} />
+        <path d={flipped ? flippedDarkSquares(cols, rows) : darkSquares(cols, rows)} />
       </svg>
 
       {/* coordinates */}
-      {Array.from({ length: 8 }, (_, i) => (
-        <span key={`f${i}`} className={`coord file ${(i + 7) % 2 === 0 ? "on-light" : "on-dark"}`} style={{ left: `${i * 12.5}%` }}>
-          {FILES[flipped ? 7 - i : i]}
+      {Array.from({ length: cols }, (_, i) => (
+        <span key={`f${i}`} className={`coord file ${(flipped ? cols - 1 - i : i) % 2 === (flipped ? (rows + 1) % 2 : 0) ? "on-dark" : "on-light"}`}
+          style={{ left: `${(i * 100) / cols}%`, width: `${100 / cols}%` }}>
+          {FILES[flipped ? cols - 1 - i : i]}
         </span>
       ))}
-      {Array.from({ length: 8 }, (_, i) => (
-        <span key={`r${i}`} className={`coord rank ${i % 2 === 0 ? "on-light" : "on-dark"}`} style={{ top: `${i * 12.5}%` }}>
-          {flipped ? i + 1 : 8 - i}
+      {Array.from({ length: rows }, (_, i) => (
+        <span key={`r${i}`} className={`coord rank ${((flipped ? cols - 1 : 0) + (flipped ? i + 1 : rows - i)) % 2 === 1 ? "on-dark" : "on-light"}`}
+          style={{ top: `${(i * 100) / rows}%` }}>
+          {flipped ? i + 1 : rows - i}
         </span>
       ))}
 
       {Object.entries(highlights).map(([sq, kind]) => (
-        <div key={`h${sq}`} className={`cell hl ${kind}`} style={cell(sq, flipped)} />
+        <div key={`h${sq}`} className={`cell hl ${kind}`} style={cell(sq, flipped, cols, rows)} />
       ))}
-      {active && <div className="cell hl selected" style={cell(active, flipped)} />}
+      {active && <div className="cell hl selected" style={cell(active, flipped, cols, rows)} />}
       {active && showHints && targets.map((t) => (
-        <div key={`t${t}`} className={`cell hint${position[t] ? " cap" : ""}`} style={cell(t, flipped)}><i /></div>
+        <div key={`t${t}`} className={`cell hint${position[t] ? " cap" : ""}`} style={cell(t, flipped, cols, rows)}><i /></div>
       ))}
 
       {squares.map((sq) => {
         const from = slides[sq];
-        const style = cell(sq, flipped);
+        const style = cell(sq, flipped, cols, rows);
         if (from) {
-          const a = xy(from, flipped), b = xy(sq, flipped);
+          const a = xy(from, flipped, cols, rows), b = xy(sq, flipped, cols, rows);
           style["--dx"] = a.x - b.x;
           style["--dy"] = a.y - b.y;
         }
@@ -286,17 +301,17 @@ export default function Board({
       })}
 
       {ghosts.map((g) => (
-        <div key={`g${g.square}${g.piece}`} className={`cell ghost ${g.tone || ""}`} style={cell(g.square, flipped)}>
+        <div key={`g${g.square}${g.piece}`} className={`cell ghost ${g.tone || ""}`} style={cell(g.square, flipped, cols, rows)}>
           <Piece piece={g.piece} />
         </div>
       ))}
 
-      <svg className="arrows" viewBox="0 0 8 8" aria-hidden="true">
-        {arrows.map((a, i) => <Arrow key={i} a={a} flipped={flipped} />)}
+      <svg className="arrows" viewBox={`0 0 ${cols} ${rows}`} aria-hidden="true">
+        {arrows.map((a, i) => <Arrow key={i} a={a} flipped={flipped} cols={cols} rows={rows} />)}
       </svg>
 
       {marks.map((m) => (
-        <div key={`m${m.square}`} className={`cell mark ${m.tone || "bad"}`} style={cell(m.square, flipped)}>
+        <div key={`m${m.square}`} className={`cell mark ${m.tone || "bad"}`} style={cell(m.square, flipped, cols, rows)}>
           <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" /><path d="M6.5 6.5l7 7M13.5 6.5l-7 7" /></svg>
         </div>
       ))}
