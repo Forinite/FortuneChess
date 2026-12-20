@@ -9,6 +9,7 @@ export function parseInfo(line) {
   const depth = line.match(/ depth (\d+)/);
   const pv = line.split(" pv ")[1];
   return {
+    multipv: Number((line.match(/ multipv (\d+)/) || [])[1] || 1),
     cp: cp ? Number(cp[1]) : null,
     mate: mate ? Number(mate[1]) : null,
     depth: depth ? Number(depth[1]) : 0,
@@ -19,7 +20,8 @@ export function parseInfo(line) {
 /**
  * One Stockfish Web Worker. Searches run one at a time: requesting a new one
  * while another is running sends `stop` and starts the new one on `bestmove`.
- * job = { fen, skill, elo, depth, movetime, clock: {w,b,inc}, onInfo, onDone }
+ * job = { fen, skill, elo, depth, movetime, clock: {w,b,inc}, multipv, searchmoves: [uci…], onInfo, onDone }
+ * `multipv` + `searchmoves` score several given moves at once (info lines then carry `multipv`).
  *
  * `enabled = false` -> no worker is created at all (saves ~1.5 MB of WASM and a thread when not needed).
  */
@@ -40,6 +42,7 @@ export function useStockfish(threads = 1, enabled = true) {
       send("setoption name UCI_LimitStrength value false");
       send(`setoption name Skill Level value ${job.skill ?? 20}`);
     }
+    send(`setoption name MultiPV value ${job.multipv || 1}`);
     send(`position fen ${job.fen}`);
     const go = [];
     if (job.movetime) go.push(`movetime ${job.movetime}`);
@@ -48,6 +51,8 @@ export function useStockfish(threads = 1, enabled = true) {
       const c = job.clock;
       go.push(`wtime ${Math.max(1, Math.round(c.w))} btime ${Math.max(1, Math.round(c.b))} winc ${c.inc} binc ${c.inc}`);
     }
+    // `searchmoves` swallows every token after it, so it has to come last
+    if (job.searchmoves?.length) go.push(`searchmoves ${job.searchmoves.join(" ")}`);
     send(`go ${go.length ? go.join(" ") : "depth 14"}`);
   };
 

@@ -8,13 +8,16 @@ import MoveList from "../../components/MoveList";
 import { MpLobby } from "../../components/MpLobby";
 import PageHead from "../../components/PageHead";
 import PlayerBar from "../../components/PlayerBar";
+import { useLocalPremove } from "../../hooks/useLocalPremove";
 import { useMultiplayer } from "../../hooks/useMultiplayer";
+import { useStockfish } from "../../hooks/useStockfish";
 import { usePref } from "../../hooks/usePref";
 import { explainIllegal } from "../../lib/explainIllegal";
 import { numbered, planSans, sanOf } from "../../lib/notation";
 import { applyPlan } from "../../lib/planBoard";
 import { premoveTargets } from "../../lib/premoveGeometry";
-import { optsLabel, parseUci, rankOf, startBoard } from "../../lib/premoveRules.mjs";
+import { stockfishApplies } from "../../lib/premoveAI.mjs";
+import { cleanOpts, MAX_SIZE, MIN_SIZE, optsLabel, parseUci, rankOf, startBoard } from "../../lib/premoveRules.mjs";
 import { DEFAULT_THEME, THEMES, themeVars } from "../../lib/themes";
 import { fmtClock } from "../../lib/timeControl";
 
@@ -22,16 +25,96 @@ const SIDE = { w: "White", b: "Black" };
 const MAX_PLAN = 300;
 
 export default function PremoveChess() {
-  const mp = useMultiplayer("premove");
+  const [mode, setMode] = useState(null); // null = choose · "engine" = vs Stockfish · "online" = rooms
+  useEffect(() => {
+    // an invite link (?room=ABCD) always means the online game
+    if (new URLSearchParams(window.location.search).get("room")) setMode("online");
+  }, []);
   return (
     <div className="page">
       <PageHead
         title="Premove Chess"
         blurb="Two players, one minute to queue moves blind. Then the game plays itself — an illegal premove, or running out of them, loses."
       />
+      {mode === null && (
+        <div className="lobby">
+          <div className="card stack">
+            <div className="card-title">Play against Stockfish</div>
+            <p className="muted small">Stockfish writes its own blind list of moves. It can&apos;t see yours, so it only picks moves that stay legal whatever you do. Runs in your browser — no server needed.</p>
+            <button type="button" className="btn" onClick={() => setMode("engine")}>Play the engine</button>
+          </div>
+          <div className="card stack">
+            <div className="card-title">Play a friend</div>
+            <p className="muted small">Create a room and share the code, or join one. Needs the game server (LAN or online).</p>
+            <button type="button" className="btn secondary" onClick={() => setMode("online")}>Online / LAN</button>
+          </div>
+        </div>
+      )}
+      {mode === "engine" && <VsEngine onBack={() => setMode(null)} />}
+      {mode === "online" && <Online onBack={() => setMode(null)} />}
+    </div>
+  );
+}
+
+function Online({ onBack }) {
+  const mp = useMultiplayer("premove");
+  return (
+    <>
       {mp.error && <div className="toast" role="alert">{mp.error}</div>}
       <ConnectionNotice mp={mp} />
-      {!mp.replaced && (mp.status === "open" || mp.room) && (mp.room ? <Game mp={mp} /> : <MpLobby mp={mp} />)}
+      {!mp.replaced && (mp.status === "open" || mp.room) && (mp.room ? <Game mp={mp} /> : (
+        <>
+          <button type="button" className="btn quiet sm" onClick={onBack}>← Choose opponent</button>
+          <MpLobby mp={mp} />
+        </>
+      ))}
+    </>
+  );
+}
+
+function VsEngine({ onBack }) {
+  const sf = useStockfish(1, true);
+  const local = useLocalPremove(sf);
+  const [s, setS] = useState({ color: "r", kingCapture: false, board: "8", skill: 10 });
+  const set = (k, v) => setS((p) => ({ ...p, [k]: v }));
+  if (local.room) return <Game mp={local} />;
+  const opts = cleanOpts({ kingCapture: s.kingCapture, w: s.board, h: s.board });
+  return (
+    <div className="stack">
+      <button type="button" className="btn quiet sm" onClick={onBack}>← Choose opponent</button>
+      <div className="card stack">
+        <div className="card-title">Play Stockfish</div>
+        <div className="field">Play as
+          <div className="seg" role="group" aria-label="Play as">
+            {[["r", "Random"], ["w", "White"], ["b", "Black"]].map(([v, label]) => (
+              <button type="button" key={v} aria-pressed={s.color === v} onClick={() => set("color", v)}>{label}</button>
+            ))}
+          </div>
+        </div>
+        <div className="field">Rules
+          <div className="seg" role="group" aria-label="Rules">
+            <button type="button" aria-pressed={!s.kingCapture} onClick={() => set("kingCapture", false)}>Checkmate</button>
+            <button type="button" aria-pressed={s.kingCapture} onClick={() => set("kingCapture", true)}>King capture</button>
+          </div>
+        </div>
+        <div className="field">Board
+          <div className="seg" role="group" aria-label="Board size">
+            {["8", "10", "12", "15"].map((v) => (
+              <button type="button" key={v} aria-pressed={s.board === v} onClick={() => set("board", v)}>{v}×{v}</button>
+            ))}
+          </div>
+        </div>
+        <label className="field">Engine strength (1–20)
+          <input className="input" type="number" min={1} max={20} value={s.skill}
+            onChange={(e) => set("skill", Math.min(20, Math.max(1, Math.round(Number(e.target.value)) || 1)))} />
+        </label>
+        <p className="note">
+          {stockfishApplies(opts)
+            ? (sf.ready ? "Stockfish scores its candidate moves on this board." : "Loading Stockfish… (the plan will use the built-in evaluation if you start before it is ready.)")
+            : "Stockfish only knows 8×8 checkmate chess, so on this setup the planner uses its own evaluation."}
+        </p>
+        <button type="button" className="btn" onClick={() => local.start(s.color, opts, s.skill)}>Start game</button>
+      </div>
     </div>
   );
 }
@@ -217,7 +300,7 @@ function Game({ mp }) {
       <div className="game-side">
         <div className="card">
           <div className={`status${room.status === "over" ? ` over ${r?.winner === you ? "win" : r?.winner ? "lose" : ""}` : ""}`}>{status}</div>
-          <div className="muted small">Room {room.code} · {optsLabel(opts)} · you play {SIDE[you]}</div>
+          <div className="muted small">{room.local ? "vs Stockfish" : `Room ${room.code}`} · {optsLabel(opts)} · you play {SIDE[you]}</div>
           {room.status !== "waiting" && !opponentSeat && <p className="notice bad" style={{ marginTop: 10 }}>Opponent left the game.</p>}
         </div>
 
@@ -256,6 +339,11 @@ function Game({ mp }) {
                 </div>
               </div>
               <Chips items={chipsFor(plan, you, { opts })} />
+              {mp.startNow && (
+                <button type="button" className="btn" disabled={!plan.length || room.waitingForEngine} onClick={mp.startNow}>
+                  {room.waitingForEngine ? "Stockfish is finishing its plan…" : "I'm ready — start now"}
+                </button>
+              )}
               <p className="muted small">
                 Click a piece, then a square (or drag). Pieces move the way they normally do, but blockers are ignored
                 and you may &ldquo;capture&rdquo; your own piece — that&apos;s a recapture if the opponent takes there first.

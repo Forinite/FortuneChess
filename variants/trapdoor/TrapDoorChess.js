@@ -7,6 +7,8 @@ import PageHead from "../../components/PageHead";
 import PlayerBar from "../../components/PlayerBar";
 import { Piece } from "../../components/Pieces";
 import { usePref } from "../../hooks/usePref";
+import { useStockfish } from "../../hooks/useStockfish";
+import { chooseTrapdoorMove } from "../../lib/trapdoorAI.mjs";
 import { kingSquare, PIECE_NAME } from "../../lib/position";
 import { DEFAULT_THEME, THEMES, themeVars } from "../../lib/themes";
 import {
@@ -22,6 +24,12 @@ export default function TrapDoorChess() {
   const [theme, setTheme] = usePref("boardTheme", DEFAULT_THEME);
   const [showHints, setShowHints] = usePref("moveHints", true);
   const [flip, setFlip] = useState(false);
+  const [mode, setMode] = useState("pve"); // "pve" = against Stockfish, "pvp" = pass & play
+  const [human, setHuman] = useState("w");
+  const [skill, setSkill] = usePref("trapdoorSkill", 10);
+  const [thinking, setThinking] = useState(false);
+  const sf = useStockfish(1, mode === "pve"); // only loaded when playing the engine
+  const engineColor = mode === "pve" ? (human === "w" ? "b" : "w") : null;
   // history[i] = the game after i plies; log[i] = what move i was
   const [hist, setHist] = useState(() => ({ games: [newGame(DEFAULT_EVERY)], log: [], result: null }));
   const [falling, setFalling] = useState([]);
@@ -39,33 +47,60 @@ export default function TrapDoorChess() {
 
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const tryMove = (from, to, promo = "q") => {
+  const commit = (uci) => {
     if (over) return false;
     const c = cloneGame(game);
-    const r = playMove(c, from + to + (promo || ""));
+    const r = playMove(c, uci);
     if (!r) return false;
     const entry = { san: r.san, from: r.from, to: r.to, fall: r.fall };
     setHist((h) => ({ games: [...h.games, c], log: [...h.log, entry], result: r.result }));
     if (r.fall) {
       // the rim that just fell, with whatever was standing on it
-      const before = game.level;
-      const squares = nextRim(before);
       const carried = { ...r.fall.lost };
-      // a piece that stood on the rim might have just moved there / been captured: use the position before the fall
-      setFalling(squares.map((sq) => ({ square: sq, piece: carried[sq] })));
+      setFalling(nextRim(game.level).map((sq) => ({ square: sq, piece: carried[sq] })));
       clearTimeout(timer.current);
       timer.current = setTimeout(() => setFalling([]), 1500);
     }
     return true;
   };
+  const tryMove = (from, to, promo) => (engineColor && game.turn === engineColor ? false : commit(from + to + (promo || "")));
+
+  // The engine's turn: Stockfish scores the legal moves while the board is whole, the built-in search
+  // (which knows about the fall) takes over on shrunken boards and just before a fall.
+  useEffect(() => {
+    if (!engineColor || over || game.turn !== engineColor || !sf.ready) return;
+    let stop = false;
+    setThinking(true);
+    const scoreWithStockfish = (fen, ucis) =>
+      new Promise((resolve) => {
+        const best = {};
+        sf.request({
+          fen, skill: 20, multipv: ucis.length, searchmoves: ucis, movetime: Math.min(1800, 300 + skill * 80),
+          onInfo: (i) => {
+            const v = i.mate != null ? Math.sign(i.mate) * (30000 - Math.abs(i.mate) * 100) : i.cp;
+            if (i.pv[0] && v != null) best[i.pv[0]] = v;
+          },
+          onDone: () => resolve(best),
+        });
+      });
+    chooseTrapdoorMove(game, { skill, scoreWithStockfish, shouldStop: () => stop }).then((r) => {
+      if (stop || !r) return;
+      setThinking(false);
+      commit(r.uci);
+    });
+    return () => { stop = true; sf.cancel(); setThinking(false); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hist.games.length, over, engineColor, sf.ready]);
 
   const undo = () => {
     clearTimeout(timer.current);
     setFalling([]);
     setHist((h) => {
       if (h.games.length < 2) return h;
-      const log = h.log.slice(0, -1);
-      return { games: h.games.slice(0, -1), log, result: null };
+      // against the engine: take back to the human's turn (their move and the reply)
+      const cur = h.games[h.games.length - 1];
+      const n = Math.min(h.games.length - 1, engineColor && cur.turn === human ? 2 : 1);
+      return { games: h.games.slice(0, -n), log: h.log.slice(0, -n), result: null };
     });
   };
 
@@ -74,6 +109,7 @@ export default function TrapDoorChess() {
     setFalling([]);
     setHist({ games: [newGame(every)], log: [], result: null });
   };
+  const pick = (setter) => (v) => { setter(v); setFlip(false); setTimeout(restart, 0); };
 
   const check = !over && inCheck(game);
   const last = log[log.length - 1];
@@ -85,14 +121,17 @@ export default function TrapDoorChess() {
     if (k) highlights[k] = "check";
   }
 
-  const orientation = flip ? "black" : "white";
-  const bottom = flip ? "b" : "w";
+  const faceBlack = (engineColor ? human === "b" : false) !== flip;
+  const orientation = faceBlack ? "black" : "white";
+  const bottom = faceBlack ? "b" : "w";
   const top = bottom === "w" ? "b" : "w";
 
-  const winnerText = result?.winner ? `${SIDE[result.winner]} wins` : "Draw";
+  const winnerText = result?.winner ? (engineColor ? (result.winner === human ? "You win" : "Stockfish wins") : `${SIDE[result.winner]} wins`) : "Draw";
   const status = over
     ? `${result.reason[0].toUpperCase()}${result.reason.slice(1)} — ${winnerText}`
-    : `${SIDE[game.turn]} to move${check ? " — check" : ""}`;
+    : engineColor && game.turn === engineColor
+      ? (sf.ready ? "Stockfish is thinking…" : "Loading the engine…")
+      : `${SIDE[game.turn]} to move${check ? " — check" : ""}`;
 
   const fallen = log.flatMap((e, i) => (e.fall ? [{ i, fall: e.fall }] : []));
   const tally = (lost) => {
@@ -103,7 +142,10 @@ export default function TrapDoorChess() {
     return rows;
   };
 
-  const bar = (c) => <PlayerBar color={c} name={SIDE[c]} sub="Pass & play" turn={!over && game.turn === c} />;
+  const bar = (c) => (
+    <PlayerBar color={c} name={engineColor ? (c === engineColor ? "Stockfish" : "You") : SIDE[c]}
+      sub={engineColor ? (c === engineColor ? `Skill ${skill} · fall-aware` : SIDE[c]) : "Pass & play"} turn={!over && game.turn === c} />
+  );
   const size = boardSize(level);
   const nextSize = level < MAX_LEVEL ? boardSize(level + 1) : null;
   const sans = log.map((e) => e.san + (e.fall ? " ↓" : ""));
@@ -119,8 +161,8 @@ export default function TrapDoorChess() {
             <Board
               position={pos}
               orientation={orientation}
-              interactive={!over}
-              canSelect={(sq) => pos[sq]?.[0] === game.turn}
+              interactive={!over && !thinking}
+              canSelect={(sq) => pos[sq]?.[0] === game.turn && !(engineColor && game.turn === engineColor)}
               getTargets={(sq) => [...new Set(movesFrom(game, sq).map((m) => m.to))]}
               isPromotion={(from, to) => pos[from]?.[1] === "P" && rankOf(to) === (game.turn === "w" ? b.hi + 1 : b.lo + 1)}
               onMove={(from, to, promo) => tryMove(from, to, promo)}
@@ -189,6 +231,29 @@ export default function TrapDoorChess() {
           <details className="card settings">
             <summary>Settings &amp; rules</summary>
             <div className="fields">
+              <div className="field">Opponent
+                <div className="seg" role="group" aria-label="Opponent">
+                  {[["pve", "Stockfish"], ["pvp", "Pass & play"]].map(([v, label]) => (
+                    <button type="button" key={v} aria-pressed={mode === v} onClick={() => pick(setMode)(v)}>{label}</button>
+                  ))}
+                </div>
+              </div>
+              {mode === "pve" && (
+                <>
+                  <div className="field">You play
+                    <div className="seg" role="group" aria-label="Your colour">
+                      {[["w", "White"], ["b", "Black"]].map(([v, label]) => (
+                        <button type="button" key={v} aria-pressed={human === v} onClick={() => pick(setHuman)(v)}>{label}</button>
+                      ))}
+                    </div>
+                  </div>
+                  <label className="field">Engine strength (1–20)
+                    <input className="input" type="number" min={1} max={20} value={skill}
+                      onChange={(e) => setSkill(Math.min(20, Math.max(1, Math.round(Number(e.target.value)) || 1)))} />
+                    <span className="note">Stockfish can only play normal chess, so it is paired with a fall planner: legal moves only, rim pieces evacuated in time, and a built-in search that knows the real rules once the board has shrunk.</span>
+                  </label>
+                </>
+              )}
               <label className="field">Rim falls every (moves)
                 <input className="input" type="number" min={MIN_EVERY} max={MAX_EVERY} value={every}
                   onChange={(e) => setEvery(cleanEvery(e.target.value))} />

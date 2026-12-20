@@ -73,13 +73,19 @@ Both players get **60 s** (`PLAN_MS` in the server) to queue moves without seein
 - When the game ends the opponent's list is revealed. If it ended on an illegal premove, the board shows **what was tried**: a dashed red arrow, a ✕ on the target square, a faded piece where it would have landed, and a plain-language reason (blocked path, piece already captured, own piece still there, castling not possible, king in check…).
 
 ## Trap Door Chess
-Normal chess on one screen (pass & play), except that every **N moves** (default 12, changeable in *Settings & rules*) the outer ring of the board falls away and every piece on it is out of the game.
+Normal chess against Stockfish (or pass & play on one screen), except that every **N moves** (default 12, changeable in *Settings & rules*) the outer ring of the board falls away and every piece on it is out of the game.
 - A "move" is a turn by each side; the rim falls right after Black's last move of the block (24 plies by default). The ring falls at most twice more after the first: 8×8 → 6×6 → 4×4, then the board stays.
 - The edge that is about to fall is striped orange for the last two moves, and the side panel lists the pieces standing on it.
 - A **king on the rim** falls too and that side loses (both kings: draw). If the fall removes a blocker and leaves the king of the side that just moved in check, that side loses.
 - Pawns that end up on their new far edge become queens. Castling is only possible before the first fall (the rooks start on the rim).
-- Everything else is standard (check, mate, stalemate, en passant, promotion, 50-move rule, repetition). Stockfish can't play on a shrinking board, so there is no engine opponent.
+- Everything else is standard (check, mate, stalemate, en passant, promotion, 50-move rule, repetition).
 - Code: `lib/trapdoorRules.mjs` (rules), `variants/trapdoor/TrapDoorChess.js` (page), `Board.js` got `holes` and `falling` props.
+
+## Playing Stockfish in the variants
+Stockfish only understands normal 8×8 chess, so both variants pair it with extra logic (`lib/trapdoorAI.mjs`, `lib/premoveAI.mjs`; shared helpers in `lib/engineEval.mjs`, `lib/fen.mjs`, `lib/sfScore.js`). Everything runs in the browser.
+- **Trap Door Chess.** Candidates are the legal Trap Door moves only (`searchmoves`). A *fall planner* estimates how much material each side will lose at the next fall, given how many moves it has left to get its rim pieces to safety (the king first, with spare moves). While the board is whole and the fall is more than a few plies away, Stockfish scores every legal move (MultiPV) and the fall planner adjusts those scores. On a shrunken board, and just before a fall, a built-in alpha-beta search that plays by the real rules (including the fall) decides instead, because Stockfish can't see the holes. Strength 1–20 adds noise and search depth.
+- **Premove Chess.** The engine writes its whole list blind: it replays the game against ~26 imagined opponents (sensible, sloppy, random) and only adds moves that are legal in *every* imagined game, avoiding king walks, captures and anything left hanging. On 8×8 checkmate games Stockfish scores those robust candidates. Other sizes and king-capture use the built-in evaluation. The plan is written in a few seconds; use *I'm ready — start now* to skip the rest of the minute.
+- Limits: the engine's premoves can still turn out illegal against an unusual opponent (that is the game), and on shrunken boards it is a modest search, not Stockfish.
 
 ## Credits
 Piece artwork, board and UI were drawn for this project. Stockfish 19 (GPL-3.0) is bundled in `public/engine/`.
