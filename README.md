@@ -1,6 +1,6 @@
 # Paper Chess
 
-Stockfish 19 (WebAssembly) in a Web Worker, a dependency-free React chess board, a shared live board with spectators, and a blind "Premove Chess" variant.
+Stockfish 19 (WebAssembly) in a Web Worker, a dependency-free React chess board, a shared live board with spectators, a blind "Premove Chess" variant and "Trap Door Chess" (the board shrinks).
 
 ## Run
 ```bash
@@ -21,7 +21,7 @@ Both open http://localhost:3737 and also start the multiplayer server on :3738 (
 - `app/` — `layout.js` (header, theme), `page.js` (home), `play/<route>/page.js` (one per game), `globals.css` (the whole design system: tokens, light/dark, board, layout)
 - `variants/meta.js` — registry used by the home page; `variants/<id>/…` — the game components
 - `components/Board.js` — the board (drag **or** click-to-move, hints, arrows, markers, promotion picker) · `Pieces.js` · `PlayerBar.js` · `MoveList.js` …
-- `lib/` — `premoveRules.mjs` (Premove engine for any board size, used by server and browser), `position.js` (FEN → map), `premoveGeometry.js`, `planBoard.js`, `notation.js` (SAN), `explainIllegal.js`, `themes.js`, `timeControl.js`
+- `lib/` — `trapdoorRules.mjs` (Trap Door Chess engine, 8×8 that shrinks), `premoveRules.mjs` (Premove engine for any board size, used by server and browser), `position.js` (FEN → map), `premoveGeometry.js`, `planBoard.js`, `notation.js` (SAN), `explainIllegal.js`, `themes.js`, `timeControl.js`
 - `hooks/` — `useStockfish.js`, `useChessClock.js`, `useMultiplayer.js`, `usePref.js`
 - `server/multiplayer.mjs` — WebSocket game server (authoritative) · `server/table.mjs` — the shared board (uses chess.js)
 
@@ -71,6 +71,15 @@ Both players get **60 s** (`PLAN_MS` in the server) to queue moves without seein
 - Premoves must follow how the piece moves (`lib/premoveGeometry.js`). Blockers are ignored (the board will have changed) and you may "capture" your own piece — a recapture if the opponent takes there first.
 - Whether a premove is really legal is decided when it is played, by the server.
 - When the game ends the opponent's list is revealed. If it ended on an illegal premove, the board shows **what was tried**: a dashed red arrow, a ✕ on the target square, a faded piece where it would have landed, and a plain-language reason (blocked path, piece already captured, own piece still there, castling not possible, king in check…).
+
+## Trap Door Chess
+Normal chess on one screen (pass & play), except that every **N moves** (default 12, changeable in *Settings & rules*) the outer ring of the board falls away and every piece on it is out of the game.
+- A "move" is a turn by each side; the rim falls right after Black's last move of the block (24 plies by default). The ring falls at most twice more after the first: 8×8 → 6×6 → 4×4, then the board stays.
+- The edge that is about to fall is striped orange for the last two moves, and the side panel lists the pieces standing on it.
+- A **king on the rim** falls too and that side loses (both kings: draw). If the fall removes a blocker and leaves the king of the side that just moved in check, that side loses.
+- Pawns that end up on their new far edge become queens. Castling is only possible before the first fall (the rooks start on the rim).
+- Everything else is standard (check, mate, stalemate, en passant, promotion, 50-move rule, repetition). Stockfish can't play on a shrinking board, so there is no engine opponent.
+- Code: `lib/trapdoorRules.mjs` (rules), `variants/trapdoor/TrapDoorChess.js` (page), `Board.js` got `holes` and `falling` props.
 
 ## Credits
 Piece artwork, board and UI were drawn for this project. Stockfish 19 (GPL-3.0) is bundled in `public/engine/`.

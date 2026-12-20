@@ -20,6 +20,8 @@ import { Piece } from "./Pieces";
  *  arrows        [{ from, to, tone: "hint" | "plan" | "bad", dashed? }]
  *  marks         [{ square, tone: "bad" }]   small ✕ badge in the square's corner
  *  ghosts        [{ square, piece, tone? }]  faded pieces (what a player *meant* to play)
+ *  holes         ["a1", …]  squares that no longer exist (Trap Door Chess): drawn as a pit, never a target
+ *  falling       [{ square, piece? }]  squares (and their pieces) that are dropping out of the board right now
  *
  * Move input: drag a piece, or click it and then click a destination square.
  */
@@ -99,6 +101,8 @@ export default function Board({
   arrows = [],
   marks = [],
   ghosts = [],
+  holes = [],
+  falling = [],
   className = "",
 }) {
   const flipped = orientation === "black";
@@ -277,6 +281,10 @@ export default function Board({
         </span>
       ))}
 
+      {holes.map((sq) => (
+        <div key={`o${sq}`} className="cell hole" style={cell(sq, flipped, cols, rows)} />
+      ))}
+
       {Object.entries(highlights).map(([sq, kind]) => (
         <div key={`h${sq}`} className={`cell hl ${kind}`} style={cell(sq, flipped, cols, rows)} />
       ))}
@@ -296,6 +304,15 @@ export default function Board({
         return (
           <div key={sq} className={`cell piece${from ? " slide" : ""}${drag?.sq === sq ? " lifted" : ""}`} style={style}>
             <Piece piece={position[sq]} />
+          </div>
+        );
+      })}
+
+      {falling.map((d, i) => {
+        const dark = (fileOf(d.square) + rankOf(d.square)) % 2 === 1;
+        return (
+          <div key={`d${d.square}`} className={`cell dropsq ${dark ? "dk" : "lt"}`} style={{ ...cell(d.square, flipped, cols, rows), "--i": i % 7, "--s": i % 2 ? 1 : -1 }}>
+            {d.piece && <Piece piece={d.piece} />}
           </div>
         );
       })}

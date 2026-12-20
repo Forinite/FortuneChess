@@ -30,4 +30,12 @@ export const VARIANTS = [
     blurb: "One minute to queue moves blind, then the game plays itself. Optional king capture and boards up to 15×15.",
     tags: ["online", "2 players", "blind"],
   },
+  {
+    id: "trapdoor",
+    route: "trapdoorchess",
+    name: "Trap Door Chess",
+    piece: "wB",
+    blurb: "Normal chess, but every 12 moves the outer ring of the board falls away, taking its pieces with it. Pass & play.",
+    tags: ["pass & play", "shrinking board"],
+  },
 ];

@@ -123,6 +123,7 @@ code { background: var(--surface-2); padding: 1px 6px; border-radius: 5px; font-
 .hl.plan { background: rgba(70, 130, 200, 0.36); }
 .hl.bad { background: rgba(205, 60, 45, 0.5); }
 .hl.selected { background: rgba(40, 150, 100, 0.5); }
+.hl.warn { background: repeating-linear-gradient(45deg, rgba(214, 120, 20, 0.5) 0 7px, rgba(214, 120, 20, 0.2) 7px 14px); }
 .hl.check { background: radial-gradient(circle, rgba(225, 40, 30, 0.9) 0, rgba(225, 40, 30, 0.45) 45%, transparent 72%); }
 
 .hint i { position: absolute; inset: 0; margin: auto; width: 28%; height: 28%; border-radius: 50%; background: rgba(20, 70, 40, 0.34); }
@@ -138,6 +139,17 @@ code { background: var(--surface-2); padding: 1px 6px; border-radius: 5px; font-
 .piece { filter: drop-shadow(0 0.5cqw 0.4cqw rgba(0, 0, 0, 0.28)); }
 .piece.slide { animation: slide 0.16s ease-out; z-index: 2; }
 .piece.lifted { opacity: 0.3; }
+/* Trap Door Chess: squares that have fallen away, and the ones falling right now */
+.cell.hole { background: radial-gradient(circle at 50% 40%, #2a2118, #0d0a07 85%); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04); }
+.cell.dropsq { z-index: 5; transform-origin: 50% 80%; animation: trapdrop 0.95s cubic-bezier(0.5, 0, 0.9, 0.6) forwards; animation-delay: calc(var(--i) * 45ms); }
+.cell.dropsq.dk { background: var(--sq-dark); }
+.cell.dropsq.lt { background: var(--sq-light); }
+@keyframes trapdrop {
+  0% { transform: none; opacity: 1; }
+  25% { transform: translateY(4%) rotate(calc(var(--s) * 4deg)); opacity: 1; }
+  100% { transform: translateY(160%) rotate(calc(var(--s) * 38deg)) scale(0.35); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .cell.dropsq { animation-duration: 0.01s; } }
 @keyframes slide {
   from { transform: translate(calc(var(--dx) * 100%), calc(var(--dy) * 100%)); }
   to { transform: none; }
@@ -310,3 +322,10 @@ code { background: var(--surface-2); padding: 1px 6px; border-radius: 5px; font-
 .seats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .chat { max-height: 260px; min-height: 120px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; overflow-wrap: anywhere; }
 .chat b { margin-right: 6px; }
+
+/* ---------- Trap Door Chess ---------- */
+.fell { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+.fell-n { font-size: 0.8rem; color: var(--muted); min-width: 92px; }
+.fell-row { display: inline-flex; gap: 1px; align-items: center; padding: 2px 6px; border-radius: 8px; background: var(--surface-2); min-height: 30px; }
+.fell-pc { display: inline-block; width: 24px; height: 24px; }
+.rules { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; color: var(--muted); }
